@@ -1,0 +1,28 @@
+# Pastas de build (geradas pelo CMake)
+build/
+out/
+cmake-build-*/
+
+# Visual Studio / VS Code / CLion
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.vcxproj.user
+CMakeUserPresets.json
+
+# Arquivos gerados pela compilação
+*.exe
+*.obj
+*.o
+*.pdb
+*.ilk
+*.lib
+*.exp
+*.log
+compile_commands.json
+
+# Sistema operacional
+Thumbs.db
+Desktop.ini
