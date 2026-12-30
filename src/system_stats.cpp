@@ -247,7 +247,7 @@ void SystemStats::EnsurePawnIoLoaded()
     }
 
     const ULONGLONG now = GetTickCount64();
-    if (lastPawnIoRetryTickMs_ != 0 && (now - lastPawnIoRetryTickMs_) < 30000ULL) {
+    if (lastPawnIoRetryTickMs_ != 0 && (now - lastPawnIoRetryTickMs_) < 5000ULL) {
         return;
     }
     lastPawnIoRetryTickMs_ = now;
@@ -556,6 +556,14 @@ void SystemStats::UpdateTemperature()
         snapshot_.hasCpuTemp = true;
         snapshot_.cpuTempCelsius = realTemp;
         return;
+    }
+
+    if (!pdhTempOk_ && query_ != nullptr) {
+        pdhTempOk_ = (PdhAddEnglishCounterW(
+                          query_, L"\\Thermal Zone Information(*)\\Temperature", 0, &tempCounter_) == ERROR_SUCCESS);
+        if (pdhTempOk_) {
+            PdhCollectQueryData(query_);
+        }
     }
 
     if (!pdhTempOk_) {

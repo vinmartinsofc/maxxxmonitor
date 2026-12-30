@@ -24,10 +24,13 @@ public:
 
 private:
     static LRESULT CALLBACK WndProcStatic(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    static LRESULT CALLBACK WatcherWndProcStatic(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     static void CALLBACK WinEventProcStatic(HWINEVENTHOOK hook, DWORD event, HWND hwnd,
                                             LONG idObject, LONG idChild,
                                             DWORD eventThread, DWORD eventTime);
     LRESULT WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    bool CreateBarHwnd();
+    void AttachToTaskbar(HWND tray);
 
     void Reposition(bool forceRender = false);
     void EnsureTopmost();
@@ -56,6 +59,8 @@ private:
     void DrawTempIcon(const D2D1_RECT_F& box, ID2D1Brush* brush);
     void DrawArrowIcon(const D2D1_RECT_F& box, bool down, ID2D1Brush* brush);
 
+    HINSTANCE instance_ = nullptr;
+    HWND watcherHwnd_ = nullptr;
     HWND hwnd_ = nullptr;
     HWND tooltipHwnd_ = nullptr;
     HWINEVENTHOOK fgHook_ = nullptr;
@@ -66,6 +71,7 @@ private:
     bool lightTheme_ = false;
     bool hovered_ = false;
     bool trackingMouse_ = false;
+    bool exiting_ = false;
 
     int lastX_ = 0;
     int lastY_ = 0;

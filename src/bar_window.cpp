@@ -6,14 +6,17 @@
 #include <functional>
 #include <vector>
 #include <commctrl.h>
+#include <shellapi.h>
 
 namespace {
 
 constexpr wchar_t kClassName[] = L"MaXXXMonitorBarClass";
+constexpr wchar_t kWatcherClassName[] = L"MaXXXMonitorWatcherClass";
 constexpr wchar_t kSettingsKey[] = L"Software\\MaXXXMonitor";
 constexpr wchar_t kSideValue[] = L"BarSide";
 constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValue[] = L"MaXXXMonitor";
+constexpr wchar_t kTaskName[] = L"MaXXXMonitor";
 
 constexpr UINT_PTR kRepositionTimerId = 1;
 constexpr UINT kRepositionIntervalMs = 1000;
@@ -21,6 +24,8 @@ constexpr UINT_PTR kStatsTimerId = 2;
 constexpr UINT kStatsIntervalMs = 1000;
 constexpr UINT_PTR kZOrderTimerId = 3;
 constexpr UINT kZOrderIntervalMs = 100;
+constexpr UINT_PTR kRecreateTimerId = 4;
+constexpr UINT kRecreateIntervalMs = 500;
 
 BarWindow* g_barInstanceForHook = nullptr;
 
@@ -79,6 +84,110 @@ void WriteRegDword(HKEY key, const wchar_t* valueName, DWORD value)
 {
     RegSetValueExW(key, valueName, 0, REG_DWORD,
                    reinterpret_cast<const BYTE*>(&value), sizeof(value));
+}
+
+bool IsPawnIoInstalled()
+{
+    wchar_t path[MAX_PATH]{};
+    if (ExpandEnvironmentStringsW(L"%ProgramFiles%\\PawnIO\\PawnIOLib.dll", path, MAX_PATH) > 0) {
+        if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool IsProcessElevated()
+{
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return false;
+    }
+    TOKEN_ELEVATION elev{};
+    DWORD size = 0;
+    const BOOL ok = GetTokenInformation(token, TokenElevation, &elev, sizeof(elev), &size);
+    CloseHandle(token);
+    return ok && elev.TokenIsElevated != 0;
+}
+
+bool RunHiddenProcess(const std::wstring& exe, const std::wstring& args, DWORD& exitCode)
+{
+    std::wstring cmd = std::format(L"\"{}\" {}", exe, args);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        return false;
+    }
+    WaitForSingleObject(pi.hProcess, 5000);
+    const BOOL gotCode = GetExitCodeProcess(pi.hProcess, &exitCode);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return gotCode != FALSE;
+}
+
+bool RunElevatedProcess(const std::wstring& exe, const std::wstring& args)
+{
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = exe.c_str();
+    sei.lpParameters = args.c_str();
+    sei.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&sei) || sei.hProcess == nullptr) {
+        return false;
+    }
+    WaitForSingleObject(sei.hProcess, 10000);
+    DWORD exitCode = 1;
+    GetExitCodeProcess(sei.hProcess, &exitCode);
+    CloseHandle(sei.hProcess);
+    return exitCode == 0;
+}
+
+bool HasScheduledAutoStartTask()
+{
+    DWORD exitCode = 1;
+    const std::wstring args = std::format(L"/Query /TN \"{}\"", kTaskName);
+    return RunHiddenProcess(L"C:\\Windows\\System32\\schtasks.exe", args, exitCode) && exitCode == 0;
+}
+
+bool CreateElevatedAutoStartTask(const std::wstring& exePath)
+{
+    const std::wstring args = std::format(
+        L"/Create /TN \"{}\" /TR \"\\\"{}\\\"\" /SC ONLOGON /RL HIGHEST /F",
+        kTaskName, exePath);
+    if (IsProcessElevated()) {
+        DWORD exitCode = 1;
+        return RunHiddenProcess(L"C:\\Windows\\System32\\schtasks.exe", args, exitCode) && exitCode == 0;
+    }
+    return RunElevatedProcess(L"C:\\Windows\\System32\\schtasks.exe", args);
+}
+
+void DeleteElevatedAutoStartTask()
+{
+    if (!HasScheduledAutoStartTask()) {
+        return;
+    }
+    const std::wstring args = std::format(L"/Delete /TN \"{}\" /F", kTaskName);
+    DWORD exitCode = 1;
+    if (!RunHiddenProcess(L"C:\\Windows\\System32\\schtasks.exe", args, exitCode) || exitCode != 0) {
+        if (!IsProcessElevated()) {
+            RunElevatedProcess(L"C:\\Windows\\System32\\schtasks.exe", args);
+        }
+    }
+}
+
+void DeleteRunKeyEntry()
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &key) == ERROR_SUCCESS) {
+        RegDeleteValueW(key, kRunValue);
+        RegCloseKey(key);
+    }
 }
 
 D2D1_COLOR_F LoadColor(double percent, bool lightTheme)
@@ -166,6 +275,11 @@ BarWindow::~BarWindow()
     ReleaseBitmap();
     if (tooltipHwnd_ != nullptr) {
         DestroyWindow(tooltipHwnd_);
+        tooltipHwnd_ = nullptr;
+    }
+    if (watcherHwnd_ != nullptr) {
+        DestroyWindow(watcherHwnd_);
+        watcherHwnd_ = nullptr;
     }
 }
 
@@ -194,6 +308,19 @@ void BarWindow::RefreshTheme()
 
 void BarWindow::LoadSettings()
 {
+    if (IsPawnIoInstalled() && IsProcessElevated()) {
+        DWORD type = 0;
+        if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ,
+                         &type, nullptr, nullptr) == ERROR_SUCCESS) {
+            wchar_t exePath[MAX_PATH]{};
+            const DWORD len = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+            if (len > 0 && len < MAX_PATH &&
+                CreateElevatedAutoStartTask(std::wstring(exePath, len))) {
+                DeleteRunKeyEntry();
+            }
+        }
+    }
+
     prefs_.side = (ReadRegDword(kSideValue, 1) == 0) ? BarSide::Left : BarSide::Right;
     prefs_.showCpu = ReadRegDword(L"ShowCpu", 1) != 0;
     prefs_.showRam = ReadRegDword(L"ShowRam", 1) != 0;
@@ -226,31 +353,41 @@ void BarWindow::SaveSettings()
 bool BarWindow::IsAutoStartEnabled() const
 {
     DWORD type = 0;
-    return RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ,
-                        &type, nullptr, nullptr) == ERROR_SUCCESS;
+    if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ,
+                     &type, nullptr, nullptr) == ERROR_SUCCESS) {
+        return true;
+    }
+    return HasScheduledAutoStartTask();
 }
 
 void BarWindow::SetAutoStartEnabled(bool enable)
 {
-    HKEY key = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, kRunKey, 0, nullptr, 0,
-                        KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
-        return;
-    }
-
     if (enable) {
         wchar_t exePath[MAX_PATH]{};
         const DWORD len = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-        if (len > 0 && len < MAX_PATH) {
-            const std::wstring quoted = std::format(L"\"{}\"", exePath);
+        if (len == 0 || len >= MAX_PATH) {
+            return;
+        }
+        const std::wstring exeStr(exePath, len);
+
+        if (IsPawnIoInstalled() && CreateElevatedAutoStartTask(exeStr)) {
+            DeleteRunKeyEntry();
+            return;
+        }
+
+        HKEY key = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, kRunKey, 0, nullptr, 0,
+                            KEY_SET_VALUE, nullptr, &key, nullptr) == ERROR_SUCCESS) {
+            const std::wstring quoted = std::format(L"\"{}\"", exeStr);
             RegSetValueExW(key, kRunValue, 0, REG_SZ,
                            reinterpret_cast<const BYTE*>(quoted.c_str()),
                            static_cast<DWORD>((quoted.size() + 1) * sizeof(wchar_t)));
+            RegCloseKey(key);
         }
     } else {
-        RegDeleteValueW(key, kRunValue);
+        DeleteRunKeyEntry();
+        DeleteElevatedAutoStartTask();
     }
-    RegCloseKey(key);
 }
 
 void BarWindow::ApplyPreferences(const AppPreferences& next)
@@ -325,11 +462,94 @@ bool BarWindow::EnsureBitmap(int width, int height)
     return true;
 }
 
+LRESULT CALLBACK BarWindow::WatcherWndProcStatic(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    BarWindow* self = nullptr;
+    if (msg == WM_NCCREATE) {
+        auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        self = static_cast<BarWindow*>(create->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    } else {
+        self = reinterpret_cast<BarWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    }
+
+    if (self != nullptr && !self->exiting_) {
+        if ((g_taskbarCreatedMsg != 0 && msg == g_taskbarCreatedMsg) ||
+            (msg == WM_TIMER && wParam == kRecreateTimerId)) {
+            if (self->hwnd_ == nullptr) {
+                TaskbarInfo info;
+                if (GetTaskbarInfo(info) && info.hwnd != nullptr && self->CreateBarHwnd()) {
+                    KillTimer(hwnd, kRecreateTimerId);
+                    self->Show();
+                }
+            } else {
+                self->Reposition(true);
+            }
+            return 0;
+        }
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+void BarWindow::AttachToTaskbar(HWND tray)
+{
+    if (hwnd_ == nullptr || tray == nullptr || GetParent(hwnd_) == tray) {
+        return;
+    }
+
+    const LONG_PTR prevStyle = GetWindowLongPtrW(hwnd_, GWL_STYLE);
+    const LONG_PTR prevExStyle = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+
+    LONG_PTR style = (prevStyle & ~static_cast<LONG_PTR>(WS_POPUP)) | WS_CHILD | WS_CLIPSIBLINGS;
+    SetWindowLongPtrW(hwnd_, GWL_STYLE, style);
+
+    LONG_PTR exStyle = (prevExStyle & ~static_cast<LONG_PTR>(WS_EX_TOPMOST)) | WS_EX_LAYERED | WS_EX_NOACTIVATE;
+    SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, exStyle);
+
+    if (SetParent(hwnd_, tray) == nullptr) {
+        SetWindowLongPtrW(hwnd_, GWL_STYLE, prevStyle);
+        SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, prevExStyle);
+    }
+}
+
+bool BarWindow::CreateBarHwnd()
+{
+    hwnd_ = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED,
+        kClassName, L"MaXXXMonitor", WS_POPUP,
+        0, 0, 100, 30,
+        nullptr, nullptr, instance_, this);
+
+    if (hwnd_ == nullptr) {
+        return false;
+    }
+
+    lastX_ = 0;
+    lastY_ = 0;
+    lastW_ = 0;
+    lastH_ = 0;
+    InitTooltip(instance_);
+    Reposition(true);
+    return true;
+}
+
 bool BarWindow::Create(HINSTANCE instance)
 {
+    instance_ = instance;
     g_taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
     LoadSettings();
     RefreshTheme();
+
+    WNDCLASSEXW watcherWc{};
+    watcherWc.cbSize = sizeof(watcherWc);
+    watcherWc.lpfnWndProc = WatcherWndProcStatic;
+    watcherWc.hInstance = instance;
+    watcherWc.lpszClassName = kWatcherClassName;
+    RegisterClassExW(&watcherWc);
+
+    watcherHwnd_ = CreateWindowExW(
+        0, kWatcherClassName, L"", WS_POPUP,
+        0, 0, 0, 0, nullptr, nullptr, instance, this);
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -341,12 +561,7 @@ bool BarWindow::Create(HINSTANCE instance)
         return false;
     }
 
-    hwnd_ = CreateWindowExW(
-        WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED,
-        kClassName, L"MaXXXMonitor", WS_POPUP,
-        0, 0, 100, 30,
-        nullptr, nullptr, instance, this);
-    if (hwnd_ == nullptr) {
+    if (!CreateBarHwnd()) {
         return false;
     }
 
@@ -354,8 +569,6 @@ bool BarWindow::Create(HINSTANCE instance)
     prefsWindow_.Create(instance, [this](const AppPreferences& next) {
         ApplyPreferences(next);
     });
-    InitTooltip(instance);
-    Reposition(true);
     return true;
 }
 
@@ -459,14 +672,19 @@ void BarWindow::Show()
     UpdateTooltipText();
     Render();
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    EnsureTopmost();
 
     g_barInstanceForHook = this;
-    fgHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
-                              nullptr, WinEventProcStatic, 0, 0,
-                              WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-    capHook_ = SetWinEventHook(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTURESTART,
-                               nullptr, WinEventProcStatic, 0, 0,
-                               WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    if (fgHook_ == nullptr) {
+        fgHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
+                                  nullptr, WinEventProcStatic, 0, 0,
+                                  WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    }
+    if (capHook_ == nullptr) {
+        capHook_ = SetWinEventHook(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTURESTART,
+                                   nullptr, WinEventProcStatic, 0, 0,
+                                   WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    }
 
     SetTimer(hwnd_, kRepositionTimerId, kRepositionIntervalMs, nullptr);
     SetTimer(hwnd_, kStatsTimerId, kStatsIntervalMs, nullptr);
@@ -478,17 +696,27 @@ void BarWindow::EnsureTopmost()
     if (hwnd_ == nullptr) {
         return;
     }
+    const HWND insertAfter = (GetParent(hwnd_) != nullptr) ? HWND_TOP : HWND_TOPMOST;
     if (GetWindow(hwnd_, GW_HWNDPREV) != nullptr) {
-        SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+        SetWindowPos(hwnd_, insertAfter, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
     }
 }
 
 void BarWindow::Reposition(bool forceRender)
 {
+    if (hwnd_ == nullptr) {
+        return;
+    }
+
     TaskbarInfo info;
     if (!GetTaskbarInfo(info)) {
         return;
+    }
+
+    const bool parentChanged = (info.hwnd != nullptr && GetParent(hwnd_) != info.hwnd);
+    if (parentChanged) {
+        AttachToTaskbar(info.hwnd);
     }
 
     const bool edgeChanged = (info.edge != edge_);
@@ -529,7 +757,7 @@ void BarWindow::Reposition(bool forceRender)
         }
     }
 
-    const bool rectChanged = (x != lastX_ || y != lastY_ || w != lastW_ || h != lastH_);
+    const bool rectChanged = parentChanged || (x != lastX_ || y != lastY_ || w != lastW_ || h != lastH_);
     const bool sizeChanged = (w != lastW_ || h != lastH_);
 
     if (rectChanged) {
@@ -537,7 +765,14 @@ void BarWindow::Reposition(bool forceRender)
         lastY_ = y;
         lastW_ = w;
         lastH_ = h;
-        SetWindowPos(hwnd_, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_NOREDRAW);
+        const HWND parent = GetParent(hwnd_);
+        if (parent != nullptr) {
+            POINT pt{x, y};
+            ScreenToClient(parent, &pt);
+            SetWindowPos(hwnd_, HWND_TOP, pt.x, pt.y, w, h, SWP_NOACTIVATE | SWP_NOREDRAW);
+        } else {
+            SetWindowPos(hwnd_, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_NOREDRAW);
+        }
     } else {
         EnsureTopmost();
     }
@@ -1078,6 +1313,7 @@ LRESULT BarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                     ApplyPreferences(next);
                     return 0;
                 case kMenuExitId:
+                    exiting_ = true;
                     DestroyWindow(hwnd);
                     return 0;
                 default:
@@ -1094,7 +1330,15 @@ LRESULT BarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             KillTimer(hwnd, kZOrderTimerId);
             KillTimer(hwnd, kRepositionTimerId);
             KillTimer(hwnd, kStatsTimerId);
-            PostQuitMessage(0);
+            ReleaseBitmap();
+            renderTarget_.Reset();
+            tooltipHwnd_ = nullptr;
+            hwnd_ = nullptr;
+            if (exiting_) {
+                PostQuitMessage(0);
+            } else if (watcherHwnd_ != nullptr) {
+                SetTimer(watcherHwnd_, kRecreateTimerId, kRecreateIntervalMs, nullptr);
+            }
             return 0;
 
         default:

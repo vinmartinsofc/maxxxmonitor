@@ -16,6 +16,7 @@ bool GetTaskbarInfo(TaskbarInfo& out)
         return false;
     }
 
+    out.hwnd = tray;
     out.rect = abd.rc;
     switch (abd.uEdge) {
         case ABE_TOP:   out.edge = TaskbarEdge::Top;    break;

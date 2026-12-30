@@ -42,6 +42,12 @@ if ($InstallPawnIO -and -not (Test-Path $pawnIoDll)) {
 }
 
 $hasPawnIo = Test-Path $pawnIoDll
+if ($hasPawnIo) {
+    # Set SLDF_RUNAS_USER flag on the Start Menu shortcut so PawnIO MSR access works.
+    $bytes = [System.IO.File]::ReadAllBytes($shortcutPath)
+    $bytes[0x15] = $bytes[0x15] -bor 0x20
+    [System.IO.File]::WriteAllBytes($shortcutPath, $bytes)
+}
 
 if ($StartWithWindows) {
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(

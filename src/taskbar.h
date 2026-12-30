@@ -6,6 +6,7 @@
 enum class TaskbarEdge { Bottom, Top, Left, Right };
 
 struct TaskbarInfo {
+    HWND hwnd = nullptr;                     // Taskbar window handle (Shell_TrayWnd)
     TaskbarEdge edge = TaskbarEdge::Bottom;  // Screen edge where the taskbar is docked
     RECT rect{};                             // Taskbar bounding box (screen pixels)
     bool hasTrayNotify = false;              // True if the clock/tray area was found
