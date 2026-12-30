@@ -7,12 +7,67 @@
 #include <iphlpapi.h>
 #include <pdhmsg.h>
 #include <netioapi.h>
+#include <winioctl.h>
 
 namespace {
 
 ULONGLONG FileTimeToUll(const FILETIME& ft)
 {
     return (static_cast<ULONGLONG>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+}
+
+std::wstring QueryDriveMediaType(const std::wstring& letter, UINT driveType)
+{
+    if (driveType == DRIVE_REMOVABLE) {
+        return L"USB";
+    }
+
+    const std::wstring volumePath = L"\\\\.\\" + letter;
+    HANDLE vol = CreateFileW(volumePath.c_str(), 0,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                             OPEN_EXISTING, 0, nullptr);
+    if (vol == INVALID_HANDLE_VALUE) {
+        return L"";
+    }
+
+    STORAGE_PROPERTY_QUERY query{};
+    query.PropertyId = StorageDeviceProperty;
+    query.QueryType = PropertyStandardQuery;
+
+    std::uint8_t devBuf[512]{};
+    DWORD bytesReturned = 0;
+    STORAGE_BUS_TYPE busType = BusTypeUnknown;
+    if (DeviceIoControl(vol, IOCTL_STORAGE_QUERY_PROPERTY,
+                        &query, sizeof(query),
+                        devBuf, sizeof(devBuf),
+                        &bytesReturned, nullptr) &&
+        bytesReturned >= sizeof(STORAGE_DEVICE_DESCRIPTOR)) {
+        const auto* desc = reinterpret_cast<const STORAGE_DEVICE_DESCRIPTOR*>(devBuf);
+        busType = desc->BusType;
+    }
+
+    if (busType == BusTypeNvme) {
+        CloseHandle(vol);
+        return L"NVMe";
+    }
+    if (busType == BusTypeUsb) {
+        CloseHandle(vol);
+        return L"USB";
+    }
+
+    query.PropertyId = StorageDeviceSeekPenaltyProperty;
+    DEVICE_SEEK_PENALTY_DESCRIPTOR seekDesc{};
+    if (DeviceIoControl(vol, IOCTL_STORAGE_QUERY_PROPERTY,
+                        &query, sizeof(query),
+                        &seekDesc, sizeof(seekDesc),
+                        &bytesReturned, nullptr) &&
+        bytesReturned >= sizeof(DEVICE_SEEK_PENALTY_DESCRIPTOR)) {
+        CloseHandle(vol);
+        return seekDesc.IncursSeekPenalty ? L"HDD" : L"SSD";
+    }
+
+    CloseHandle(vol);
+    return L"";
 }
 
 }  // namespace
@@ -133,6 +188,12 @@ void SystemStats::UpdateDisk()
         if (GetDiskFreeSpaceExW(p, &freeToCaller, &totalBytes, &freeBytes) && totalBytes.QuadPart > 0) {
             DriveInfo di;
             di.letter = std::wstring(p, 2);  // e.g. "C:"
+            auto cached = driveMediaCache_.find(di.letter);
+            if (cached == driveMediaCache_.end()) {
+                std::wstring mt = QueryDriveMediaType(di.letter, driveType);
+                cached = driveMediaCache_.emplace(di.letter, std::move(mt)).first;
+            }
+            di.mediaType = cached->second;
             di.freeBytes = freeBytes.QuadPart;
             di.totalBytes = totalBytes.QuadPart;
             snapshot_.drives.push_back(std::move(di));

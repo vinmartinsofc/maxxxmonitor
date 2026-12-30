@@ -88,4 +88,5 @@ private:
     Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> renderTarget_;
     Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> textFormat_;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> verticalTextFormat_;
 };

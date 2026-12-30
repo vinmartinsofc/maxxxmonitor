@@ -36,7 +36,8 @@ constexpr UINT kMenuSideRightId = 1009;
 constexpr UINT kMenuAutoStartId = 1010;
 constexpr UINT kMenuExitId = 1011;
 
-constexpr int kColWidth96 = 82;
+constexpr int kColWidthCompact96 = 82;
+constexpr int kColWidthDisk96 = 104;
 constexpr int kHorizPad96 = 16;
 constexpr int kVertRowHeight96 = 20;
 constexpr int kVertPad96 = 12;
@@ -131,13 +132,20 @@ std::wstring FormatBytesCompact(std::uint64_t bytes)
     return std::format(L"{:.0f} MB", mb);
 }
 
-std::wstring FormatDriveFreeShort(std::uint64_t bytes)
+std::wstring FormatDriveSpaceShort(std::uint64_t freeBytes, std::uint64_t totalBytes, bool compactVertical)
 {
-    const double gb = static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0);
-    if (gb >= 1000.0) {
-        return std::format(L"{:.1f}T", gb / 1024.0);
+    const double freeGb = static_cast<double>(freeBytes) / (1024.0 * 1024.0 * 1024.0);
+    if (compactVertical) {
+        if (freeGb >= 1000.0) {
+            return std::format(L"{:.1f}T", freeGb / 1024.0);
+        }
+        return std::format(L"{:.0f}G", freeGb);
     }
-    return std::format(L"{:.0f}G", gb);
+    const double totalGb = static_cast<double>(totalBytes) / (1024.0 * 1024.0 * 1024.0);
+    if (totalGb >= 1000.0) {
+        return std::format(L"{:.1f}/{:.1f}T", freeGb / 1024.0, totalGb / 1024.0);
+    }
+    return std::format(L"{:.0f}/{:.0f}G", freeGb, totalGb);
 }
 
 }  // namespace
@@ -171,7 +179,9 @@ int BarWindow::CountVisibleItems() const
     int count = 0;
     if (prefs_.showCpu) ++count;
     if (prefs_.showRam) ++count;
-    if (prefs_.showDisk) ++count;
+    if (prefs_.showDisk) {
+        count += std::max<int>(1, static_cast<int>(stats_.Snapshot().drives.size()));
+    }
     if (prefs_.showTemp) ++count;
     if (prefs_.showNetwork) count += 2;
     return std::max(1, count);
@@ -398,7 +408,8 @@ void BarWindow::UpdateTooltipText()
         for (const auto& d : sys.drives) {
             const double freeGb = static_cast<double>(d.freeBytes) / (1024.0 * 1024.0 * 1024.0);
             const double totalGb = static_cast<double>(d.totalBytes) / (1024.0 * 1024.0 * 1024.0);
-            text += std::format(L"\n  • {} {:.0f} GB free / {:.0f} GB", d.letter, freeGb, totalGb);
+            const std::wstring tech = d.mediaType.empty() ? L"" : std::format(L" ({})", d.mediaType);
+            text += std::format(L"\n  • {}{} — {:.0f} GB free / {:.0f} GB", d.letter, tech, freeGb, totalGb);
         }
     }
 
@@ -488,6 +499,7 @@ void BarWindow::Reposition(bool forceRender)
     if (dpiChanged) {
         dpi_ = newDpi;
         textFormat_.Reset();
+        verticalTextFormat_.Reset();
     }
 
     const int itemCount = CountVisibleItems();
@@ -495,7 +507,8 @@ void BarWindow::Reposition(bool forceRender)
 
     if (IsHorizontal(edge_)) {
         const int cols = (itemCount + 1) / 2;
-        w = Scale(kHorizPad96 + cols * kColWidth96);
+        const int colWidth = prefs_.showDisk ? kColWidthDisk96 : kColWidthCompact96;
+        w = Scale(kHorizPad96 + cols * colWidth);
         h = info.rect.bottom - info.rect.top;
         y = info.rect.top;
         if (prefs_.side == BarSide::Left) {
@@ -565,6 +578,17 @@ bool BarWindow::EnsureD2D()
         }
         textFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         textFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    }
+    if (!verticalTextFormat_) {
+        const float vFontSize = 9.5f * (static_cast<float>(dpi_) / 96.0f);
+        if (FAILED(dwriteFactory_->CreateTextFormat(
+                L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                vFontSize, L"en-US", verticalTextFormat_.GetAddressOf()))) {
+            return false;
+        }
+        verticalTextFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        verticalTextFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     }
     return true;
 }
@@ -762,6 +786,7 @@ void BarWindow::Render()
 
     const bool horiz = IsHorizontal(edge_);
     std::vector<RenderItem> items;
+    std::vector<Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>> driveBrushes;
     if (prefs_.showCpu) {
         items.push_back({std::format(L"{}%", std::lround(snap.cpuPercent)), cpuBrush.Get(),
                          [this](const D2D1_RECT_F& r, ID2D1Brush* b) { DrawCpuIcon(r, b); }});
@@ -771,12 +796,27 @@ void BarWindow::Render()
                          [this](const D2D1_RECT_F& r, ID2D1Brush* b) { DrawRamIcon(r, b); }});
     }
     if (prefs_.showDisk) {
-        std::uint64_t totalFree = 0;
-        for (const auto& d : snap.drives) {
-            totalFree += d.freeBytes;
+        if (snap.drives.empty()) {
+            items.push_back({L"N/A", diskBrush.Get(),
+                             [this](const D2D1_RECT_F& r, ID2D1Brush* b) { DrawDiskIcon(r, b); }});
+        } else {
+            for (const auto& d : snap.drives) {
+                const double usedPct = (d.totalBytes > 0)
+                                           ? (static_cast<double>(d.totalBytes - d.freeBytes) * 100.0 /
+                                              static_cast<double>(d.totalBytes))
+                                           : 0.0;
+                Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> driveBrush;
+                renderTarget_->CreateSolidColorBrush(LoadColor(usedPct, lightTheme_),
+                                                     driveBrush.GetAddressOf());
+                ID2D1Brush* rawBrush = driveBrush.Get();
+                driveBrushes.push_back(std::move(driveBrush));
+                const std::wstring label = horiz
+                    ? std::format(L"{} {}", d.letter, FormatDriveSpaceShort(d.freeBytes, d.totalBytes, false))
+                    : std::format(L"{}{}", d.letter, FormatDriveSpaceShort(d.freeBytes, d.totalBytes, true));
+                items.push_back({label, rawBrush,
+                                 [this](const D2D1_RECT_F& r, ID2D1Brush* b) { DrawDiskIcon(r, b); }});
+            }
         }
-        items.push_back({FormatDriveFreeShort(totalFree), diskBrush.Get(),
-                         [this](const D2D1_RECT_F& r, ID2D1Brush* b) { DrawDiskIcon(r, b); }});
     }
     if (prefs_.showTemp) {
         const std::wstring tempText = snap.hasCpuTemp
@@ -803,7 +843,7 @@ void BarWindow::Render()
         const float totalContentH = rowH * static_cast<float>(rows) +
                                     (rows > 1 ? rowGap : 0.0f);
         const float topY = (static_cast<float>(height) - totalContentH) * 0.5f;
-        const float colW = static_cast<float>(Scale(kColWidth96));
+        const float colW = static_cast<float>(Scale(prefs_.showDisk ? kColWidthDisk96 : kColWidthCompact96));
 
         for (std::size_t i = 0; i < items.size(); ++i) {
             const int col = static_cast<int>(i / 2);
@@ -819,16 +859,19 @@ void BarWindow::Render()
                 textBrush.Get());
         }
     } else {
+        const float vIconSize = static_cast<float>(Scale(10));
+        const float vIconGap = static_cast<float>(Scale(3));
+        const float vPadX = static_cast<float>(Scale(4));
         const float rowH = static_cast<float>(Scale(18));
         const float topY = (static_cast<float>(height) - rowH * static_cast<float>(items.size())) * 0.5f;
 
         for (std::size_t i = 0; i < items.size(); ++i) {
             const float y = topY + rowH * static_cast<float>(i);
-            const float iconTop = y + (rowH - iconSize) * 0.5f;
-            items[i].drawIcon(D2D1::RectF(padX, iconTop, padX + iconSize, iconTop + iconSize), items[i].brush);
+            const float iconTop = y + (rowH - vIconSize) * 0.5f;
+            items[i].drawIcon(D2D1::RectF(vPadX, iconTop, vPadX + vIconSize, iconTop + vIconSize), items[i].brush);
             renderTarget_->DrawTextW(
-                items[i].text.c_str(), static_cast<UINT32>(items[i].text.size()), textFormat_.Get(),
-                D2D1::RectF(padX + iconSize + iconGap, y, static_cast<float>(width) - padX, y + rowH),
+                items[i].text.c_str(), static_cast<UINT32>(items[i].text.size()), verticalTextFormat_.Get(),
+                D2D1::RectF(vPadX + vIconSize + vIconGap, y, static_cast<float>(width) - vPadX, y + rowH),
                 textBrush.Get());
         }
     }
@@ -938,11 +981,16 @@ LRESULT BarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             } else if (wParam == kRepositionTimerId) {
                 Reposition(false);
             } else if (wParam == kStatsTimerId) {
+                const std::size_t prevDrives = stats_.Snapshot().drives.size();
                 stats_.Update();
                 processStats_.Update();
                 UpdateTooltipText();
                 flyout_.UpdateData(lightTheme_, stats_.Snapshot(), processStats_.Snapshot());
-                Render();
+                if (stats_.Snapshot().drives.size() != prevDrives) {
+                    Reposition(true);
+                } else {
+                    Render();
+                }
             }
             return 0;
 

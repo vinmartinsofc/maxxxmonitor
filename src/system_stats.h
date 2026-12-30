@@ -12,6 +12,7 @@
 
 struct DriveInfo {
     std::wstring letter;       // e.g. "C:"
+    std::wstring mediaType;    // e.g. "NVMe", "SSD", "HDD", "USB"
     std::uint64_t freeBytes = 0;
     std::uint64_t totalBytes = 0;
 };
@@ -68,6 +69,8 @@ private:
     };
     std::unordered_map<std::uint64_t, InterfaceCounters> previousInterfaces_;
     ULONGLONG previousTickMs_ = 0;
+
+    std::unordered_map<std::wstring, std::wstring> driveMediaCache_;
 
     SystemSnapshot snapshot_;
 };

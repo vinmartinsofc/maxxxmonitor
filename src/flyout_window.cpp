@@ -7,8 +7,8 @@
 namespace {
 
 constexpr wchar_t kFlyoutClassName[] = L"MaXXXMonitorFlyoutClass";
-constexpr int kFlyoutWidth96 = 325;
-constexpr int kFlyoutHeight96 = 365;
+constexpr int kFlyoutWidth96 = 340;
+constexpr int kFlyoutHeight96 = 460;
 constexpr int kMargin96 = 8;
 
 std::wstring FormatBytes(std::uint64_t bytes)
@@ -334,22 +334,8 @@ void FlyoutWindow::Render()
                              D2D1::RectF(pad, y, pad + contentW, y + Scale(15)), mutedBrush.Get());
     y += Scale(15);
 
-    std::wstring drivesText;
-    for (std::size_t i = 0; i < sys_.drives.size() && i < 4; ++i) {
-        const auto& d = sys_.drives[i];
-        const double freeGb = static_cast<double>(d.freeBytes) / (1024.0 * 1024.0 * 1024.0);
-        const double totalGb = static_cast<double>(d.totalBytes) / (1024.0 * 1024.0 * 1024.0);
-        if (!drivesText.empty()) {
-            drivesText += L" • ";
-        }
-        drivesText += std::format(L"{} {:.0f}/{:.0f}GB free", d.letter, freeGb, totalGb);
-    }
-    if (drivesText.empty()) {
-        drivesText = L"No drives";
-    }
     const std::wstring summary2 = std::format(
-        L"{}  •  ↓ {}  ↑ {}",
-        drivesText,
+        L"Network: ↓ {}  •  ↑ {}",
         FormatRate(sys_.downKbps), FormatRate(sys_.upKbps));
     renderTarget_->DrawTextW(summary2.c_str(), static_cast<UINT32>(summary2.size()), hintFormat_.Get(),
                              D2D1::RectF(pad, y, pad + contentW, y + Scale(15)), mutedBrush.Get());
@@ -398,6 +384,32 @@ void FlyoutWindow::Render()
             renderTarget_->DrawTextW(val.c_str(), static_cast<UINT32>(val.size()), rowRightFormat_.Get(),
                                      D2D1::RectF(pad + nameColW, y, pad + contentW, y + rowH), ramBrush.Get());
         }
+        y += rowH;
+    }
+
+    y += Scale(8);
+
+    // Disks section (individual drives with technology, free space, and total size)
+    const std::wstring disksHeader = L"DISKS (FREE / TOTAL)";
+    renderTarget_->DrawTextW(disksHeader.c_str(), static_cast<UINT32>(disksHeader.size()), sectionFormat_.Get(),
+                             D2D1::RectF(pad, y, pad + contentW, y + Scale(18)), cpuBrush.Get());
+    y += Scale(18);
+
+    const float diskValW = static_cast<float>(Scale(135));
+    const float diskNameW = contentW - diskValW - static_cast<float>(Scale(6));
+    const std::size_t maxDrives = std::min<std::size_t>(4, sys_.drives.size());
+    for (std::size_t i = 0; i < maxDrives; ++i) {
+        const auto& d = sys_.drives[i];
+        const std::wstring label = d.mediaType.empty()
+                                       ? d.letter
+                                       : std::format(L"{} ({})", d.letter, d.mediaType);
+        const double freeGb = static_cast<double>(d.freeBytes) / (1024.0 * 1024.0 * 1024.0);
+        const double totalGb = static_cast<double>(d.totalBytes) / (1024.0 * 1024.0 * 1024.0);
+        const std::wstring val = std::format(L"{:.0f} / {:.0f} GB free", freeGb, totalGb);
+        renderTarget_->DrawTextW(label.c_str(), static_cast<UINT32>(label.size()), rowFormat_.Get(),
+                                 D2D1::RectF(pad, y, pad + diskNameW, y + rowH), textBrush.Get());
+        renderTarget_->DrawTextW(val.c_str(), static_cast<UINT32>(val.size()), rowRightFormat_.Get(),
+                                 D2D1::RectF(pad + diskNameW, y, pad + contentW, y + rowH), mutedBrush.Get());
         y += rowH;
     }
 

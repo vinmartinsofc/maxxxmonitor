@@ -36,3 +36,11 @@ if(MSVC)
     # /W4 = extra warnings, /utf-8 = UTF-8 source encoding
     target_compile_options(MaXXXMonitor PRIVATE /W4 /utf-8)
 endif()
+
+install(TARGETS MaXXXMonitor RUNTIME DESTINATION .)
+install(FILES README.md docs/BUILD.md DESTINATION docs)
+
+set(CPACK_PACKAGE_NAME "MaXXXMonitor")
+set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+set(CPACK_GENERATOR "ZIP")
+include(CPack)

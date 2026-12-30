@@ -18,7 +18,7 @@ Implementation details:
 ## Data Sources (`system_stats.cpp`)
 - **CPU:** PDH `\Processor Information(_Total)\% Processor Utility` (matching Task Manager), with fallback to `% Processor Time` and `GetSystemTimes`.
 - **RAM:** `GlobalMemoryStatusEx`.
-- **Disks:** Enumerates all fixed and removable drives (`GetLogicalDriveStringsW` + `GetDiskFreeSpaceExW`) to show total free space on the taskbar and per-drive free/total GB in the tooltip and flyout.
+- **Disks:** Enumerates all fixed and removable drives (`GetLogicalDriveStringsW` + `GetDiskFreeSpaceExW`) and detects each drive's media/bus type (`NVMe`, `SSD`, `HDD`, `USB`) via `IOCTL_STORAGE_QUERY_PROPERTY` (`StorageDeviceProperty` + `StorageDeviceSeekPenaltyProperty`). Each drive is shown individually on the taskbar (`C: 260/500G`), tooltip, and flyout (`free / total GB`).
 - **Temperature:** PDH `\Thermal Zone Information(*)\Temperature` (converted from Kelvin to Celsius, taking the highest valid thermal zone). Displays `--°C` / `N/A` if hardware/ACPI does not expose thermal zones without a third-party driver.
 - **Network:** `GetIfTable2` (IP Helper), filtering out loopback, disconnected, and virtual adapters (`HardwareInterface`).
 
