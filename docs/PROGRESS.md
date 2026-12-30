@@ -1,23 +1,19 @@
-# Progresso
+# Progress
 
-## Concluído
-- [x] Etapa 1: estrutura do repositório, `.gitignore`, `CMakeLists.txt`, README e guia de build. Testada: compila e roda (Visual Studio 2026).
-- [x] Etapa 2: janela encaixada na taskbar (embaixo, lado direito). Testada: funciona.
-- [x] Etapa 3: CPU, RAM e rede reais, atualizados a cada segundo, mostrados em duas linhas de texto. Código verificado por compilação cruzada (MinGW); aguardando teste no Windows.
+## Completed
+- [x] Stage 1: repository structure, `.gitignore`, `CMakeLists.txt`, README, and build guide.
+- [x] Stage 2: borderless always-on-top window docked to the taskbar.
+- [x] Stage 3: real-time CPU, RAM, and Network metrics updated every second.
+- [x] Stage 4: Direct2D/DirectWrite transparent rendering, vector icons, dynamic load colors, automatic Light/Dark theme, Top 5 processes (`process_stats.cpp`), hover tooltip, and left-click flyout (`flyout_window.cpp`).
+- [x] Stage 5:
+  - Fixed update flicker by caching the 32bpp DIB section and only calling `SetWindowPos` when geometry or z-order actually changes.
+  - Added Disk active % & per-drive capacity (`PhysicalDisk` PDH + `GetLogicalDriveStringsW` / `GetDiskFreeSpaceExW`) and CPU Temperature (`Thermal Zone Information` PDH).
+  - Added 200ms z-order guard so Start Menu and taskbar interactions do not hide the bar.
+  - Added **Preferences...** window with checkboxes (`prefs_window.cpp`) and right-click **Visible Metrics** submenu to toggle CPU, RAM, Disk, Temperature, and Network individually, with dynamic bar resizing.
+  - Added right-click menu options for **Dock Left / Dock Right** (persisted in registry) and **Start with Windows**.
+  - Translated all code, comments, UI, and documentation to English.
 
-## Feedback recebido após a etapa 2 (a tratar na etapa 4)
-- A barra parece "à parte" da taskbar: fundo opaco escuro. Meta: fundo transparente, integrado.
-- Ícones no lugar do texto "CPU/RAM".
-- Tooltip ao passar o mouse, como o do Gerenciador de Tarefas.
-
-## Próximas etapas
-- [ ] Etapa 4: novo visual (Direct2D): fundo transparente, ícones desenhados (CPU, RAM, setas de rede), cores dinâmicas e tema claro/escuro
-- [ ] Etapa 5: tooltip nativo ao passar o mouse (CPU, memória em GB, rede; disco: a decidir)
-- [ ] Etapa 6: menu de configurações (lado, iniciar com o Windows)
-- [ ] Etapa 7 (adiada): temperatura da CPU
-
-## Ideias anotadas (fora do plano atual)
-- Impedir duas instâncias do MyBar ao mesmo tempo (mutex).
-- Suporte a vários monitores.
-- Tratar taskbar em modo ocultar automaticamente.
-- Modo alternativo com ícones de bandeja (estilo Compact Tray Meter).
+## Planned Ideas (Outside Current Scope)
+- Multi-monitor taskbar support.
+- Auto-hide taskbar handling.
+- Optional system tray icon mode (Compact Tray Meter style).

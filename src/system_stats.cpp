@@ -24,20 +24,22 @@ SystemStats::SystemStats()
         return;
     }
 
-    // "AddEnglish" usa os nomes em inglês dos contadores, que funcionam em
-    // qualquer idioma do Windows (inclusive português).
-    // "Processor Utility" é o que o Gerenciador de Tarefas usa (Windows 10 1709+).
+    // English counter names work across all Windows display languages.
     PDH_STATUS status = PdhAddEnglishCounterW(
         query_, L"\\Processor Information(_Total)\\% Processor Utility", 0, &cpuCounter_);
     if (status != ERROR_SUCCESS) {
         status = PdhAddEnglishCounterW(
             query_, L"\\Processor(_Total)\\% Processor Time", 0, &cpuCounter_);
     }
+    pdhCpuOk_ = (status == ERROR_SUCCESS);
 
-    if (status == ERROR_SUCCESS) {
-        PdhCollectQueryData(query_);  // primeira amostra; valores válidos a partir da segunda
-        pdhOk_ = true;
-    }
+    pdhDiskOk_ = (PdhAddEnglishCounterW(
+                      query_, L"\\PhysicalDisk(_Total)\\% Disk Time", 0, &diskCounter_) == ERROR_SUCCESS);
+
+    pdhTempOk_ = (PdhAddEnglishCounterW(
+                      query_, L"\\Thermal Zone Information(*)\\Temperature", 0, &tempCounter_) == ERROR_SUCCESS);
+
+    PdhCollectQueryData(query_);  // Prime counters; valid deltas start on the second sample.
 }
 
 SystemStats::~SystemStats()
@@ -49,32 +51,33 @@ SystemStats::~SystemStats()
 
 void SystemStats::Update()
 {
+    if (query_ != nullptr) {
+        PdhCollectQueryData(query_);
+    }
     UpdateCpu();
     UpdateRam();
+    UpdateDisk();
+    UpdateTemperature();
     UpdateNetwork();
 }
 
 void SystemStats::UpdateCpu()
 {
-    if (pdhOk_) {
-        if (PdhCollectQueryData(query_) == ERROR_SUCCESS) {
-            PDH_FMT_COUNTERVALUE value{};
-            if (PdhGetFormattedCounterValue(cpuCounter_, PDH_FMT_DOUBLE, nullptr, &value) == ERROR_SUCCESS &&
-                (value.CStatus == PDH_CSTATUS_VALID_DATA || value.CStatus == PDH_CSTATUS_NEW_DATA)) {
-                // "Processor Utility" pode passar de 100% com turbo; limitamos a 100.
-                snapshot_.cpuPercent = std::clamp(value.doubleValue, 0.0, 100.0);
-            }
+    if (pdhCpuOk_) {
+        PDH_FMT_COUNTERVALUE value{};
+        if (PdhGetFormattedCounterValue(cpuCounter_, PDH_FMT_DOUBLE, nullptr, &value) == ERROR_SUCCESS &&
+            (value.CStatus == PDH_CSTATUS_VALID_DATA || value.CStatus == PDH_CSTATUS_NEW_DATA)) {
+            snapshot_.cpuPercent = std::clamp(value.doubleValue, 0.0, 100.0);
         }
-        return;  // em caso de falha momentânea, mantém o valor anterior
+        return;
     }
 
-    // Plano B: GetSystemTimes (menos parecido com o Gerenciador de Tarefas, mas funciona sempre)
     FILETIME idleFt{}, kernelFt{}, userFt{};
     if (!GetSystemTimes(&idleFt, &kernelFt, &userFt)) {
         return;
     }
     const ULONGLONG idle = FileTimeToUll(idleFt);
-    const ULONGLONG kernel = FileTimeToUll(kernelFt);  // já inclui o tempo ocioso
+    const ULONGLONG kernel = FileTimeToUll(kernelFt);
     const ULONGLONG user = FileTimeToUll(userFt);
 
     if (havePrevTimes_) {
@@ -104,6 +107,87 @@ void SystemStats::UpdateRam()
                            static_cast<double>(snapshot_.ramTotalBytes);
 }
 
+void SystemStats::UpdateDisk()
+{
+    if (pdhDiskOk_) {
+        PDH_FMT_COUNTERVALUE value{};
+        if (PdhGetFormattedCounterValue(diskCounter_, PDH_FMT_DOUBLE, nullptr, &value) == ERROR_SUCCESS &&
+            (value.CStatus == PDH_CSTATUS_VALID_DATA || value.CStatus == PDH_CSTATUS_NEW_DATA)) {
+            snapshot_.diskPercent = std::clamp(value.doubleValue, 0.0, 100.0);
+        }
+    }
+
+    snapshot_.drives.clear();
+    wchar_t drivesBuf[256]{};
+    const DWORD len = GetLogicalDriveStringsW(255, drivesBuf);
+    if (len == 0 || len >= 255) {
+        return;
+    }
+
+    for (const wchar_t* p = drivesBuf; *p != L'\0'; p += wcslen(p) + 1) {
+        const UINT driveType = GetDriveTypeW(p);
+        if (driveType != DRIVE_FIXED && driveType != DRIVE_REMOVABLE) {
+            continue;
+        }
+        ULARGE_INTEGER freeToCaller{}, totalBytes{}, freeBytes{};
+        if (GetDiskFreeSpaceExW(p, &freeToCaller, &totalBytes, &freeBytes) && totalBytes.QuadPart > 0) {
+            DriveInfo di;
+            di.letter = std::wstring(p, 2);  // e.g. "C:"
+            di.freeBytes = freeBytes.QuadPart;
+            di.totalBytes = totalBytes.QuadPart;
+            snapshot_.drives.push_back(std::move(di));
+        }
+    }
+}
+
+void SystemStats::UpdateTemperature()
+{
+    if (!pdhTempOk_) {
+        snapshot_.hasCpuTemp = false;
+        return;
+    }
+
+    DWORD bufSize = 0;
+    DWORD itemCount = 0;
+    PDH_STATUS status = PdhGetFormattedCounterArrayW(
+        tempCounter_, PDH_FMT_DOUBLE, &bufSize, &itemCount, nullptr);
+    if (status != static_cast<PDH_STATUS>(PDH_MORE_DATA) || bufSize == 0 || itemCount == 0) {
+        snapshot_.hasCpuTemp = false;
+        return;
+    }
+
+    std::vector<std::uint8_t> buffer(bufSize);
+    auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data());
+    status = PdhGetFormattedCounterArrayW(
+        tempCounter_, PDH_FMT_DOUBLE, &bufSize, &itemCount, items);
+    if (status != ERROR_SUCCESS) {
+        snapshot_.hasCpuTemp = false;
+        return;
+    }
+
+    double maxCelsius = -100.0;
+    bool found = false;
+    for (DWORD i = 0; i < itemCount; ++i) {
+        const auto& val = items[i].FmtValue;
+        if (val.CStatus == PDH_CSTATUS_VALID_DATA || val.CStatus == PDH_CSTATUS_NEW_DATA) {
+            double kelvin = val.doubleValue;
+            if (kelvin > 1000.0) {
+                kelvin /= 10.0;
+            }
+            const double celsius = kelvin - 273.15;
+            if (celsius > 0.0 && celsius < 150.0) {
+                maxCelsius = std::max(maxCelsius, celsius);
+                found = true;
+            }
+        }
+    }
+
+    snapshot_.hasCpuTemp = found;
+    if (found) {
+        snapshot_.cpuTempCelsius = maxCelsius;
+    }
+}
+
 void SystemStats::UpdateNetwork()
 {
     PMIB_IF_TABLE2 table = nullptr;
@@ -121,14 +205,13 @@ void SystemStats::UpdateNetwork()
     for (ULONG i = 0; i < table->NumEntries; ++i) {
         const MIB_IF_ROW2& row = table->Table[i];
 
-        if (row.Type == IF_TYPE_SOFTWARE_LOOPBACK) continue;           // loopback (127.0.0.1)
-        if (row.OperStatus != IfOperStatusUp) continue;                // adaptador desligado
-        if (!row.InterfaceAndOperStatusFlags.HardwareInterface) continue;  // ignora virtuais (VirtualBox, VPN...)
+        if (row.Type == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+        if (row.OperStatus != IfOperStatusUp) continue;
+        if (!row.InterfaceAndOperStatusFlags.HardwareInterface) continue;
 
         const std::uint64_t key = row.InterfaceLuid.Value;
         current[key] = InterfaceCounters{row.InOctets, row.OutOctets};
 
-        // Adaptador novo (sem leitura anterior) não entra na conta, para não gerar um pico falso.
         const auto previous = previousInterfaces_.find(key);
         if (previous != previousInterfaces_.end()) {
             if (row.InOctets >= previous->second.inOctets) {
@@ -142,7 +225,6 @@ void SystemStats::UpdateNetwork()
     FreeMibTable(table);
 
     if (previousTickMs_ != 0 && seconds > 0.2) {
-        // bytes -> bits (x8) -> kilobits (/1000), dividido pelos segundos decorridos
         snapshot_.downKbps = static_cast<double>(deltaIn) * 8.0 / 1000.0 / seconds;
         snapshot_.upKbps = static_cast<double>(deltaOut) * 8.0 / 1000.0 / seconds;
     } else {

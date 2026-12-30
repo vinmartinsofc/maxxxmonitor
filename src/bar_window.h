@@ -1,38 +1,91 @@
-// Janela do MyBar: pequena, sem borda, sempre no topo, encaixada na taskbar.
+// Transparent, borderless, always-on-top MaXXXMonitor window docked to the taskbar.
 #pragma once
 
 #include <string>
 
 #include <windows.h>
+#include <d2d1.h>
+#include <dwrite.h>
+#include <wrl/client.h>
 
+#include "flyout_window.h"
+#include "prefs_window.h"
+#include "process_stats.h"
 #include "system_stats.h"
 #include "taskbar.h"
 
-// Lado da taskbar em que o MyBar fica.
-// Taskbar horizontal (baixo/topo): Left = canto esquerdo, Right = junto ao relógio.
-// Taskbar vertical (esquerda/direita): Left = parte de cima, Right = parte de baixo.
-enum class BarSide { Left, Right };
-
 class BarWindow {
 public:
-    explicit BarWindow(BarSide side) : side_(side) {}
+    BarWindow() = default;
+    ~BarWindow();
 
     bool Create(HINSTANCE instance);
     void Show();
 
 private:
     static LRESULT CALLBACK WndProcStatic(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    static void CALLBACK WinEventProcStatic(HWINEVENTHOOK hook, DWORD event, HWND hwnd,
+                                            LONG idObject, LONG idChild,
+                                            DWORD eventThread, DWORD eventTime);
     LRESULT WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
-    void Reposition();       // recalcula posição/tamanho e reafirma "sempre no topo"
-    void Paint();            // desenha o conteúdo
-    void ShowContextMenu();  // menu do clique direito (Sair)
-    std::wstring BuildText() const;  // texto com os valores atuais
+    void Reposition(bool forceRender = false);
+    void EnsureTopmost();
+    void RefreshTheme();
+    void LoadSettings();
+    void SaveSettings();
+    bool IsAutoStartEnabled() const;
+    void SetAutoStartEnabled(bool enable);
+    void ApplyPreferences(const AppPreferences& next);
+
+    void Render();
+    bool EnsureD2D();
+    bool EnsureBitmap(int width, int height);
+    void ReleaseBitmap();
+    void InitTooltip(HINSTANCE instance);
+    void UpdateTooltipText();
+    void ShowContextMenu();
+    void ToggleFlyout();
     int Scale(int pixelsAt96Dpi) const;
+    int CountVisibleItems() const;
+
+    // Vector icons drawn with Direct2D
+    void DrawCpuIcon(const D2D1_RECT_F& box, ID2D1Brush* brush);
+    void DrawRamIcon(const D2D1_RECT_F& box, ID2D1Brush* brush);
+    void DrawDiskIcon(const D2D1_RECT_F& box, ID2D1Brush* brush);
+    void DrawTempIcon(const D2D1_RECT_F& box, ID2D1Brush* brush);
+    void DrawArrowIcon(const D2D1_RECT_F& box, bool down, ID2D1Brush* brush);
 
     HWND hwnd_ = nullptr;
-    BarSide side_;
+    HWND tooltipHwnd_ = nullptr;
+    HWINEVENTHOOK fgHook_ = nullptr;
+    HWINEVENTHOOK capHook_ = nullptr;
+    AppPreferences prefs_{};
     TaskbarEdge edge_ = TaskbarEdge::Bottom;
     UINT dpi_ = 96;
+    bool lightTheme_ = false;
+    bool hovered_ = false;
+    bool trackingMouse_ = false;
+
+    int lastX_ = 0;
+    int lastY_ = 0;
+    int lastW_ = 0;
+    int lastH_ = 0;
+
+    HDC memDC_ = nullptr;
+    HBITMAP dib_ = nullptr;
+    HGDIOBJ oldBmp_ = nullptr;
+    int dibW_ = 0;
+    int dibH_ = 0;
+
     SystemStats stats_;
+    ProcessStats processStats_;
+    FlyoutWindow flyout_;
+    PrefsWindow prefsWindow_;
+    std::wstring lastTooltipText_;
+
+    Microsoft::WRL::ComPtr<ID2D1Factory> d2dFactory_;
+    Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> renderTarget_;
+    Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory_;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> textFormat_;
 };

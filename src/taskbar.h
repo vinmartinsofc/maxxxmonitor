@@ -1,4 +1,4 @@
-// Leitura da posição e do tamanho da taskbar do Windows.
+// Queries Windows taskbar position and dimensions.
 #pragma once
 
 #include <windows.h>
@@ -6,12 +6,12 @@
 enum class TaskbarEdge { Bottom, Top, Left, Right };
 
 struct TaskbarInfo {
-    TaskbarEdge edge = TaskbarEdge::Bottom;  // em que lado da tela a taskbar está
-    RECT rect{};                             // retângulo da taskbar (pixels da tela)
-    bool hasTrayNotify = false;              // true se achamos a área do relógio/bandeja
-    RECT trayNotify{};                       // retângulo da área do relógio/bandeja
+    TaskbarEdge edge = TaskbarEdge::Bottom;  // Screen edge where the taskbar is docked
+    RECT rect{};                             // Taskbar bounding box (screen pixels)
+    bool hasTrayNotify = false;              // True if the clock/tray area was found
+    RECT trayNotify{};                       // Bounding box of the clock/tray area
 };
 
-// Preenche 'out' com os dados da taskbar do monitor principal.
-// Retorna false se a taskbar não for encontrada (por exemplo, Explorer reiniciando).
+// Populates 'out' with the primary monitor's taskbar geometry.
+// Returns false if the taskbar is unavailable (e.g., Explorer restarting).
 bool GetTaskbarInfo(TaskbarInfo& out);

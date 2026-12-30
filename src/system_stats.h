@@ -1,19 +1,32 @@
-// Coleta de CPU, RAM e rede. Chame Update() uma vez por segundo.
+// System resource collector: CPU, RAM, Disks, Temperature, and Network.
+// Call Update() once per second.
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <unordered_map>
+#include <vector>
 
 #include <windows.h>
 #include <pdh.h>
 
+struct DriveInfo {
+    std::wstring letter;       // e.g. "C:"
+    std::uint64_t freeBytes = 0;
+    std::uint64_t totalBytes = 0;
+};
+
 struct SystemSnapshot {
-    double cpuPercent = 0.0;       // 0 a 100
-    double ramPercent = 0.0;       // 0 a 100
+    double cpuPercent = 0.0;        // 0 to 100
+    double ramPercent = 0.0;        // 0 to 100
     std::uint64_t ramUsedBytes = 0;
     std::uint64_t ramTotalBytes = 0;
-    double downKbps = 0.0;         // kilobits por segundo (download)
-    double upKbps = 0.0;           // kilobits por segundo (upload)
+    double diskPercent = 0.0;       // 0 to 100 (active I/O time)
+    std::vector<DriveInfo> drives;  // All fixed drives (C:, D:, etc.)
+    bool hasCpuTemp = false;
+    double cpuTempCelsius = 0.0;
+    double downKbps = 0.0;          // kilobits per second (download)
+    double upKbps = 0.0;            // kilobits per second (upload)
 };
 
 class SystemStats {
@@ -29,20 +42,26 @@ public:
 private:
     void UpdateCpu();
     void UpdateRam();
+    void UpdateDisk();
+    void UpdateTemperature();
     void UpdateNetwork();
 
-    // CPU via PDH (mesma fonte do Gerenciador de Tarefas)
+    // PDH query and counters (same source as Task Manager)
     PDH_HQUERY query_ = nullptr;
     PDH_HCOUNTER cpuCounter_ = nullptr;
-    bool pdhOk_ = false;
+    PDH_HCOUNTER diskCounter_ = nullptr;
+    PDH_HCOUNTER tempCounter_ = nullptr;
+    bool pdhCpuOk_ = false;
+    bool pdhDiskOk_ = false;
+    bool pdhTempOk_ = false;
 
-    // CPU de reserva (GetSystemTimes), usada só se o PDH falhar
+    // Fallback CPU tracking via GetSystemTimes if PDH fails
     bool havePrevTimes_ = false;
     ULONGLONG prevIdle_ = 0;
     ULONGLONG prevKernel_ = 0;
     ULONGLONG prevUser_ = 0;
 
-    // Rede: últimos contadores de cada adaptador, para calcular a diferença
+    // Network: previous byte counters per hardware adapter
     struct InterfaceCounters {
         std::uint64_t inOctets = 0;
         std::uint64_t outOctets = 0;

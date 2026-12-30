@@ -1,43 +1,37 @@
-# Decisões técnicas
+# Technical Decisions
 
-## Linguagem: C++20 com API nativa do Windows (Win32)
-Executável leve, sem dependências para rodar e acesso direto às APIs do sistema.
+## Language: C++20 with Native Windows API (Win32)
+Lightweight executable with zero runtime dependencies and direct access to system APIs.
 
-## Build: CMake + Visual Studio (2022 ou 2026)
-Padrão do mercado em C++. Os comandos estão detalhados em BUILD.md.
+## Build: CMake + Visual Studio (2022 or 2026)
+Standard C++ toolchain on Windows. See [BUILD.md](BUILD.md) for instructions.
 
-## Exibição na taskbar: janela sem borda, sempre no topo, encaixada sobre a taskbar
-O Windows 11 não tem mais API oficial para widgets dentro da taskbar. A abordagem escolhida cobre os quatro lados da taskbar e a escolha de lado (esquerdo/direito).
+## Taskbar Integration: Borderless Always-On-Top Layered Window
+Windows 11 no longer provides an official API for third-party taskbar desk bands. Docking a `WS_POPUP` + `WS_EX_TOOLWINDOW` + `WS_EX_TOPMOST` + `WS_EX_NOACTIVATE` + `WS_EX_LAYERED` window over the taskbar works across all four edges and supports Left/Right positioning.
 
-Detalhes da implementação (etapa 2):
-- Posição e lado da taskbar vêm de `SHAppBarMessage(ABM_GETTASKBARPOS)`.
-- A área do relógio/bandeja é a janela filha `TrayNotifyWnd`; o MyBar fica ao lado dela, nunca em cima.
-- Estilos da janela: `WS_POPUP` + `WS_EX_TOOLWINDOW` (sem botão na taskbar/Alt+Tab) + `WS_EX_TOPMOST` + `WS_EX_NOACTIVATE` (não rouba o foco).
-- Como a taskbar também é "sempre no topo", um timer de 1 s reaplica posição e `HWND_TOPMOST`. Também reposicionamos em `WM_DISPLAYCHANGE`, `WM_DPICHANGED`, `WM_SETTINGCHANGE` e na mensagem `TaskbarCreated` (Explorer reiniciou).
-- O processo declara DPI "per-monitor v2" para que as medidas da taskbar venham em pixels reais.
-- Saída do programa: menu de clique direito com "Sair" (não há janela comum nem botão na taskbar).
-- Limitações atuais: só o monitor principal; taskbar em modo ocultar automaticamente não foi tratada; modos topo/esquerda/direita implementados mas ainda não testados (Windows 11 só oferece a taskbar embaixo).
+Implementation details:
+- Taskbar position and edge come from `SHAppBarMessage(ABM_GETTASKBARPOS)`.
+- The system tray/clock window (`TrayNotifyWnd`) is queried so MaXXXMonitor docks next to it and never overlaps it.
+- Per-Monitor DPI v2 awareness ensures physical pixel accuracy across mixed-DPI displays.
+- **Flicker prevention:** The 32bpp DIB section is cached across frames (`GdiFlush()` before `UpdateLayeredWindow`), `SetWindowPos` is only called when geometry or z-order changes (`SWP_NOREDRAW`), and `SetWinEventHook` (`EVENT_SYSTEM_FOREGROUND`, `EVENT_SYSTEM_CAPTURESTART`) immediately re-asserts `HWND_TOPMOST` when clicking the taskbar.
 
-## Fontes de dados (implementado na etapa 3, em `system_stats.cpp`)
-- **CPU:** PDH, contador `\Processor Information(_Total)\% Processor Utility` (o mesmo critério do Gerenciador de Tarefas). Usamos `PdhAddEnglishCounter`, que funciona em qualquer idioma do Windows. Plano B se o contador não existir: `\Processor(_Total)\% Processor Time` e, em último caso, `GetSystemTimes`. O valor é limitado a 100%.
-- **RAM:** `GlobalMemoryStatusEx` (usada = total físico − disponível).
-- **Rede:** `GetIfTable2` (IP Helper). A cada segundo calcula a diferença dos contadores de bytes de cada adaptador e converte para kilobits por segundo (bytes × 8 / 1000 / segundos).
-  - Só entram adaptadores ativos, que não sejam loopback e que sejam de hardware (flag `HardwareInterface`). Isso evita contar duas vezes o tráfego de adaptadores virtuais (VirtualBox, Hyper-V, VPN).
-  - Um adaptador que acabou de aparecer não entra na primeira leitura, para não gerar um pico falso.
-- Atualização por timer de 1 s; a tela é redesenhada com buffer em memória, para não piscar.
+## Data Sources (`system_stats.cpp`)
+- **CPU:** PDH `\Processor Information(_Total)\% Processor Utility` (matching Task Manager), with fallback to `% Processor Time` and `GetSystemTimes`.
+- **RAM:** `GlobalMemoryStatusEx`.
+- **Disks:** Enumerates all fixed and removable drives (`GetLogicalDriveStringsW` + `GetDiskFreeSpaceExW`) to show total free space on the taskbar and per-drive free/total GB in the tooltip and flyout.
+- **Temperature:** PDH `\Thermal Zone Information(*)\Temperature` (converted from Kelvin to Celsius, taking the highest valid thermal zone). Displays `--°C` / `N/A` if hardware/ACPI does not expose thermal zones without a third-party driver.
+- **Network:** `GetIfTable2` (IP Helper), filtering out loopback, disconnected, and virtual adapters (`HardwareInterface`).
 
-## Abordagem escolhida: janela sobre a taskbar (caminho A) e não ícones de bandeja
-O Compact Tray Meter, referência do projeto, usa ícones na área de notificação (nativos do Windows: posição, transparência, tema e tooltip vêm de graça), mas isso limita o layout (ícone de 16×16 px, poucos dígitos), não permite escolher o lado e o Windows 11 pode esconder o ícone no menu "^". Para atender à especificação (ícone + número, escolha de lado, quatro posições da taskbar), mantemos a janela. Um modo alternativo de ícones de bandeja pode ser considerado no futuro.
+## Transparent Rendering & Theme (`bar_window.cpp`)
+- Direct2D (`ID2D1DCRenderTarget`) + DirectWrite into a premultiplied 32bpp DIB, presented via `UpdateLayeredWindow`.
+- Background is cleared with near-zero alpha (`0.005f`) so it stays visually transparent while preserving mouse hit-testing for hover and clicks.
+- Light/Dark theme is read from `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\SystemUsesLightTheme` and refreshed on `WM_SETTINGCHANGE`.
 
-## Temperatura da CPU: adiada
-O Windows não expõe esse dado de forma confiável sem driver de terceiros e privilégio de administrador. Decisão do projeto: deixar para depois das demais funcionalidades.
+## Process Monitoring (`process_stats.cpp` & `flyout_window.cpp`)
+- Enumerates processes via `CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS)` + `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetProcessTimes` + `GetProcessMemoryInfo` (`psapi`).
+- Aggregates by executable name so multi-process apps (e.g., browsers) do not crowd out the Top 5 list.
+- Displays Top 3 in the native hover tooltip and Top 5 in the left-click Direct2D flyout.
 
-## Inicialização com o Windows (planejado)
-Chave de registro `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, com opção de ativar/desativar.
-
-## Regras do projeto
-1. Antes de implementar código, resumir as ações e aguardar confirmação.
-2. Preferência por C++.
-3. Documentação sempre atualizada junto com as implementações.
-4. Só o necessário vai para o GitHub; o resto no `.gitignore`.
-5. O usuário final conhece apenas Java: tudo que precisa ser executado deve estar descrito passo a passo.
+## Settings & Startup
+- Left/Right dock preference (`BarSide`) and metric visibility toggles (`ShowCpu`, `ShowRam`, `ShowDisk`, `ShowTemp`, `ShowNetwork`) are saved in `HKCU\Software\MaXXXMonitor`.
+- Start with Windows toggles `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\MaXXXMonitor`.

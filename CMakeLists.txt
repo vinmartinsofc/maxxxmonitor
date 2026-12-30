@@ -1,29 +1,38 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(MyBar VERSION 0.3.0 LANGUAGES CXX)
+project(MaXXXMonitor VERSION 0.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# WIN32 = aplicativo gráfico (sem janela de console preta)
-add_executable(MyBar WIN32
+# WIN32 = GUI application (no console window)
+add_executable(MaXXXMonitor WIN32
     src/main.cpp
     src/taskbar.cpp
     src/bar_window.cpp
+    src/flyout_window.cpp
+    src/prefs_window.cpp
     src/system_stats.cpp
+    src/process_stats.cpp
 )
 
-target_compile_definitions(MyBar PRIVATE
+target_compile_definitions(MaXXXMonitor PRIVATE
     UNICODE _UNICODE
     WIN32_LEAN_AND_MEAN NOMINMAX
-    _WIN32_WINNT=0x0A00   # Windows 10 ou superior
+    _WIN32_WINNT=0x0A00   # Windows 10 or later
 )
 
-# user32/gdi32/shell32: janela e desenho; pdh: contadores de CPU; iphlpapi: rede
-target_link_libraries(MyBar PRIVATE user32 gdi32 shell32 pdh iphlpapi)
+# user32/gdi32/shell32/comctl32: windowing, tooltips, and taskbar integration
+# d2d1/dwrite: vector rendering with per-pixel alpha transparency
+# pdh/iphlpapi/psapi/advapi32: CPU, disk, temperature, network, processes, and registry settings
+target_link_libraries(MaXXXMonitor PRIVATE
+    user32 gdi32 shell32 comctl32
+    d2d1 dwrite
+    pdh iphlpapi psapi advapi32
+)
 
 if(MSVC)
-    # /W4 = avisos extras, /utf-8 = código-fonte em UTF-8 (acentos funcionam)
-    target_compile_options(MyBar PRIVATE /W4 /utf-8)
+    # /W4 = extra warnings, /utf-8 = UTF-8 source encoding
+    target_compile_options(MaXXXMonitor PRIVATE /W4 /utf-8)
 endif()

@@ -24,7 +24,7 @@ bool GetTaskbarInfo(TaskbarInfo& out)
         default:        out.edge = TaskbarEdge::Bottom; break;
     }
 
-    // Área do relógio e dos ícones da bandeja: queremos ficar ao lado dela, nunca em cima.
+    // Clock and system tray area: dock next to it, never on top of it.
     out.hasTrayNotify = false;
     HWND notify = FindWindowExW(tray, nullptr, L"TrayNotifyWnd", nullptr);
     if (notify != nullptr) {

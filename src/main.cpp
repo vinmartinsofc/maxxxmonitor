@@ -1,23 +1,34 @@
-// MyBar - ponto de entrada.
+// MaXXXMonitor - entry point.
 
 #include <windows.h>
+#include <commctrl.h>
 
 #include "bar_window.h"
 
-// Lado em que o MyBar fica na taskbar (por enquanto fixo no código;
-// a escolha pela interface entra na etapa 5).
-constexpr BarSide kBarSide = BarSide::Right;
-
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
 {
-    // Sem isso o Windows "estica" a janela em telas com escala diferente de 100%
-    // e as medidas da taskbar ficam erradas.
+    // Enable per-monitor DPI v2 so taskbar coordinates use physical pixels.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
-    BarWindow bar(kBarSide);
+    INITCOMMONCONTROLSEX icc{};
+    icc.dwSize = sizeof(icc);
+    icc.dwICC = ICC_WIN95_CLASSES;
+    InitCommonControlsEx(&icc);
+
+    // Prevent multiple simultaneous instances of MaXXXMonitor.
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"MaXXXMonitorSingleInstanceMutex");
+    if (mutex != nullptr && GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(mutex);
+        return 0;
+    }
+
+    BarWindow bar;
     if (!bar.Create(instance)) {
-        MessageBoxW(nullptr, L"Não foi possível criar a janela do MyBar.", L"MyBar",
+        MessageBoxW(nullptr, L"Failed to create the MaXXXMonitor window.", L"MaXXXMonitor",
                     MB_OK | MB_ICONERROR);
+        if (mutex != nullptr) {
+            CloseHandle(mutex);
+        }
         return 1;
     }
     bar.Show();
@@ -26,6 +37,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
+    }
+
+    if (mutex != nullptr) {
+        CloseHandle(mutex);
     }
     return static_cast<int>(msg.wParam);
 }
