@@ -19,7 +19,7 @@ Implementation details:
 - **CPU:** PDH `\Processor Information(_Total)\% Processor Utility` (matching Task Manager), with fallback to `% Processor Time` and `GetSystemTimes`.
 - **RAM:** `GlobalMemoryStatusEx`.
 - **Disks:** Enumerates all fixed and removable drives (`GetLogicalDriveStringsW` + `GetDiskFreeSpaceExW`) and detects each drive's media/bus type (`NVMe`, `SSD`, `HDD`, `USB`) via `IOCTL_STORAGE_QUERY_PROPERTY` (`StorageDeviceProperty` + `StorageDeviceSeekPenaltyProperty`). Each drive is shown individually on the taskbar (`C: 260/500G`), tooltip, and flyout (`free / total GB`).
-- **Temperature:** PDH `\Thermal Zone Information(*)\Temperature` (converted from Kelvin to Celsius, taking the highest valid thermal zone). Displays `--°C` / `N/A` if hardware/ACPI does not expose thermal zones without a third-party driver.
+- **Temperature:** Reads live CPU package/core temperatures in priority order: (1) **PawnIO** (`PawnIOLib.dll` loaded dynamically + embedded `IntelMSR` module in `src/pawnio_intel_msr.h`, reading `MSR_IA32_TEMPERATURE_TARGET` `0x1A2` and `IA32_PACKAGE_THERM_STATUS` `0x1B1` / `IA32_THERM_STATUS` `0x19C`), (2) **Core Temp** (`CoreTempMappingObject` shared memory), (3) **LibreHardwareMonitor / OpenHardwareMonitor** (`ROOT\LibreHardwareMonitor` / `ROOT\OpenHardwareMonitor` WMI), falling back to (4) PDH `\Thermal Zone Information(*)\Temperature` (converted from Kelvin to Celsius, taking the highest valid thermal zone). Displays `--°C` / `N/A` if no sensor is available.
 - **Network:** `GetIfTable2` (IP Helper), filtering out loopback, disconnected, and virtual adapters (`HardwareInterface`).
 
 ## Transparent Rendering & Theme (`bar_window.cpp`)

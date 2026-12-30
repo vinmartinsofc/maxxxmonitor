@@ -10,6 +10,8 @@
 #include <windows.h>
 #include <pdh.h>
 
+struct IWbemServices;
+
 struct DriveInfo {
     std::wstring letter;       // e.g. "C:"
     std::wstring mediaType;    // e.g. "NVMe", "SSD", "HDD", "USB"
@@ -47,6 +49,14 @@ private:
     void UpdateTemperature();
     void UpdateNetwork();
 
+    bool TryReadPawnIoTemp(double& outCelsius);
+    void EnsurePawnIoLoaded();
+    void ReleasePawnIo();
+    bool TryReadCoreTemp(double& outCelsius) const;
+    bool TryReadHardwareMonitorWmi(double& outCelsius);
+    void EnsureWmiConnection();
+    void ReleaseWmiConnection();
+
     // PDH query and counters (same source as Task Manager)
     PDH_HQUERY query_ = nullptr;
     PDH_HCOUNTER cpuCounter_ = nullptr;
@@ -71,6 +81,27 @@ private:
     ULONGLONG previousTickMs_ = 0;
 
     std::unordered_map<std::wstring, std::wstring> driveMediaCache_;
+
+    // Optional PawnIO kernel driver reader (dynamically loaded, zero hard dependency)
+    using PawnIoOpenFn = HRESULT(STDAPICALLTYPE*)(PHANDLE);
+    using PawnIoLoadFn = HRESULT(STDAPICALLTYPE*)(HANDLE, const UCHAR*, SIZE_T);
+    using PawnIoExecuteFn = HRESULT(STDAPICALLTYPE*)(
+        HANDLE, PCSTR, const ULONG64*, SIZE_T, PULONG64, SIZE_T, PSIZE_T);
+    using PawnIoCloseFn = HRESULT(STDAPICALLTYPE*)(HANDLE);
+
+    HMODULE pawnioDll_ = nullptr;
+    HANDLE pawnioHandle_ = nullptr;
+    PawnIoOpenFn pawnioOpen_ = nullptr;
+    PawnIoLoadFn pawnioLoad_ = nullptr;
+    PawnIoExecuteFn pawnioExecute_ = nullptr;
+    PawnIoCloseFn pawnioClose_ = nullptr;
+    ULONGLONG lastPawnIoRetryTickMs_ = 0;
+    int intelTjMax_ = 0;
+
+    // Optional COM/WMI connection to LibreHardwareMonitor or OpenHardwareMonitor
+    bool comInitialized_ = false;
+    IWbemServices* wmiServices_ = nullptr;
+    ULONGLONG lastWmiRetryTickMs_ = 0;
 
     SystemSnapshot snapshot_;
 };

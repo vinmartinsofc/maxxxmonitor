@@ -1,6 +1,7 @@
 # Installs MaXXXMonitor for the current user (no admin privileges required).
 param(
     [switch]$StartWithWindows,
+    [switch]$InstallPawnIO,
     [switch]$LaunchAfterInstall = $true
 )
 
@@ -34,13 +35,37 @@ $shortcut.WorkingDirectory = $installDir
 $shortcut.Description = "MaXXXMonitor - Real-time Windows taskbar system monitor"
 $shortcut.Save()
 
+$pawnIoDll = Join-Path $env:ProgramFiles "PawnIO\PawnIOLib.dll"
+if ($InstallPawnIO -and -not (Test-Path $pawnIoDll)) {
+    Write-Host "Installing PawnIO driver via winget (Administrator prompt may appear)..." -ForegroundColor Cyan
+    winget install --id namazso.PawnIO --accept-package-agreements --accept-source-agreements
+}
+
+$hasPawnIo = Test-Path $pawnIoDll
+
 if ($StartWithWindows) {
-    Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "MaXXXMonitor" -Value "`"$targetExe`""
+    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($hasPawnIo -and $isAdmin) {
+        schtasks.exe /Create /TN "MaXXXMonitor" /TR "`"$targetExe`"" /SC ONLOGON /RL HIGHEST /F | Out-Null
+        Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "MaXXXMonitor" -ErrorAction SilentlyContinue
+        Write-Host "Created elevated logon Scheduled Task 'MaXXXMonitor'" -ForegroundColor Green
+    } else {
+        Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "MaXXXMonitor" -Value "`"$targetExe`""
+    }
 }
 
 Write-Host "Installed MaXXXMonitor to $installDir" -ForegroundColor Green
 Write-Host "Start Menu shortcut created at $shortcutPath" -ForegroundColor Green
 
 if ($LaunchAfterInstall) {
-    Start-Process -FilePath $targetExe
+    if ($hasPawnIo) {
+        try {
+            Start-Process -FilePath $targetExe -Verb RunAs
+        } catch {
+            Start-Process -FilePath $targetExe
+        }
+    } else {
+        Start-Process -FilePath $targetExe
+    }
 }

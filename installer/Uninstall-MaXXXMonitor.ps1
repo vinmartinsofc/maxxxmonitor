@@ -16,5 +16,6 @@ if (Test-Path $shortcutPath) {
     Write-Host "Removed Start Menu shortcut" -ForegroundColor Yellow
 }
 
+schtasks.exe /Delete /TN "MaXXXMonitor" /F 2>$null | Out-Null
 Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "MaXXXMonitor" -ErrorAction SilentlyContinue
 Write-Host "MaXXXMonitor uninstalled." -ForegroundColor Green

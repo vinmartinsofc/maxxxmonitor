@@ -56,7 +56,13 @@ flowchart LR
 - **Process Monitoring:** Hover tooltip (Top 3) and left-click floating panel (Top 5) grouped by executable name
 - **Flicker-Free Z-Order:** `SetWinEventHook` keeps the bar above the taskbar when clicking Start or taskbar icons
 
-> **Note on CPU Temperature:** Windows' native `\Thermal Zone Information(*)\Temperature` PDH counter reads the motherboard's ACPI thermal zone, which on many desktop PCs reports a static BIOS value (e.g. `30°C`). If your motherboard does not expose a live ACPI sensor, you can uncheck **CPU Temperature (°C)** in **Preferences...**.
+> **Note on CPU Temperature:** Windows' native `\Thermal Zone Information(*)\Temperature` PDH counter reads the motherboard's ACPI thermal zone, which on many desktop PCs reports a static BIOS value (e.g. `30°C`). MaXXXMonitor automatically prioritizes real CPU package/core temperatures in this order:
+> 1. **PawnIO** (`PawnIOLib.dll` + embedded `IntelMSR` module, no external app needed in the background — install once with `winget install namazso.PawnIO`)
+> 2. **Core Temp** (shared memory)
+> 3. **LibreHardwareMonitor / OpenHardwareMonitor** (WMI)
+> 4. **Windows PDH** (`\Thermal Zone Information(*)\Temperature` fallback)
+>
+> If none of the live sources are available and your motherboard reports a static ACPI value, you can uncheck **CPU Temperature (°C)** in **Preferences...**.
 
 ## Install
 

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(MaXXXMonitor VERSION 0.5.0 LANGUAGES CXX)
+project(MaXXXMonitor VERSION 0.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -26,10 +26,12 @@ target_compile_definitions(MaXXXMonitor PRIVATE
 # user32/gdi32/shell32/comctl32: windowing, tooltips, and taskbar integration
 # d2d1/dwrite: vector rendering with per-pixel alpha transparency
 # pdh/iphlpapi/psapi/advapi32: CPU, disk, temperature, network, processes, and registry settings
+# ole32/oleaut32/wbemuuid: WMI access for LibreHardwareMonitor / OpenHardwareMonitor sensors
 target_link_libraries(MaXXXMonitor PRIVATE
     user32 gdi32 shell32 comctl32
     d2d1 dwrite
     pdh iphlpapi psapi advapi32
+    ole32 oleaut32 wbemuuid
 )
 
 if(MSVC)
