@@ -12,6 +12,7 @@ constexpr int kIdChkNet = 2005;
 constexpr int kIdChkRight = 2006;
 constexpr int kIdChkAutoStart = 2007;
 constexpr int kIdBtnClose = 2008;
+constexpr int kIdChkClassicMenu = 2009;
 
 }  // namespace
 
@@ -83,18 +84,19 @@ bool PrefsWindow::Create(HINSTANCE instance, ChangeCallback onChange)
 
     chkRight_ = makeCheck(L"Dock on right side of taskbar", 190, kIdChkRight);
     chkAutoStart_ = makeCheck(L"Start with Windows", 218, kIdChkAutoStart);
+    chkClassicMenu_ = makeCheck(L"Classic Windows 10 context menu", 246, kIdChkClassicMenu);
 
     btnClose_ = CreateWindowExW(
         0, L"BUTTON", L"Close",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-        200, 252, 85, 28,
+        200, 280, 85, 28,
         hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdBtnClose)), instance, nullptr);
     if (font_ != nullptr) {
         SendMessageW(btnClose_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
     }
 
     // Resize client area cleanly to fit all controls.
-    RECT rc{0, 0, 305, 294};
+    RECT rc{0, 0, 305, 322};
     AdjustWindowRectEx(&rc, GetWindowLongW(hwnd_, GWL_STYLE), FALSE, GetWindowLongW(hwnd_, GWL_EXSTYLE));
     SetWindowPos(hwnd_, nullptr, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -141,6 +143,7 @@ void PrefsWindow::SyncControlsFromPrefs()
     setChk(chkNet_, prefs_.showNetwork);
     setChk(chkRight_, prefs_.side == BarSide::Right);
     setChk(chkAutoStart_, prefs_.autoStart);
+    setChk(chkClassicMenu_, prefs_.classicContextMenu);
 }
 
 void PrefsWindow::ReadPrefsFromControls()
@@ -163,6 +166,7 @@ void PrefsWindow::ReadPrefsFromControls()
 
     prefs_.side = isChk(chkRight_) ? BarSide::Right : BarSide::Left;
     prefs_.autoStart = isChk(chkAutoStart_);
+    prefs_.classicContextMenu = isChk(chkClassicMenu_);
 }
 
 LRESULT CALLBACK PrefsWindow::WndProcStatic(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -194,7 +198,8 @@ LRESULT PrefsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 ShowWindow(hwnd, SW_HIDE);
                 return 0;
             }
-            if (id >= kIdChkCpu && id <= kIdChkAutoStart && HIWORD(wParam) == BN_CLICKED) {
+            if (((id >= kIdChkCpu && id <= kIdChkAutoStart) || id == kIdChkClassicMenu) &&
+                HIWORD(wParam) == BN_CLICKED) {
                 ReadPrefsFromControls();
                 if (onChange_) {
                     onChange_(prefs_);

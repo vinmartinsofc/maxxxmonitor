@@ -39,6 +39,8 @@ private:
     void SaveSettings();
     bool IsAutoStartEnabled() const;
     void SetAutoStartEnabled(bool enable);
+    bool IsClassicContextMenuEnabled() const;
+    void SetClassicContextMenuEnabled(bool enable);
     void ApplyPreferences(const AppPreferences& next);
 
     void Render();

@@ -4,13 +4,15 @@
 
 [Setup]
 AppName=MaXXXMonitor
-AppVersion=0.6.1
+AppVersion=0.6.2
 AppPublisher=vinmartinsofc
 DefaultDirName={localappdata}\Programs\MaXXXMonitor
 DefaultGroupName=MaXXXMonitor
 PrivilegesRequired=lowest
 OutputDir=..\build\installer
-OutputBaseFilename=MaXXXMonitor-Setup-0.6.1
+OutputBaseFilename=MaXXXMonitor-Setup-0.6.2
+SetupIconFile=..\resources\maxxxmonitor.ico
+UninstallDisplayIcon={app}\MaXXXMonitor.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

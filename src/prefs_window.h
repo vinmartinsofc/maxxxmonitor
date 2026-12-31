@@ -14,6 +14,7 @@ struct AppPreferences {
     bool showNetwork = true;
     BarSide side = BarSide::Right;
     bool autoStart = false;
+    bool classicContextMenu = false;
 };
 
 class PrefsWindow {
@@ -47,5 +48,6 @@ private:
     HWND chkNet_ = nullptr;
     HWND chkRight_ = nullptr;
     HWND chkAutoStart_ = nullptr;
+    HWND chkClassicMenu_ = nullptr;
     HWND btnClose_ = nullptr;
 };

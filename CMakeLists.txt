@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(MaXXXMonitor VERSION 0.6.1 LANGUAGES CXX)
+project(MaXXXMonitor VERSION 0.6.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,6 +15,7 @@ add_executable(MaXXXMonitor WIN32
     src/prefs_window.cpp
     src/system_stats.cpp
     src/process_stats.cpp
+    resources/app.rc
 )
 
 target_compile_definitions(MaXXXMonitor PRIVATE

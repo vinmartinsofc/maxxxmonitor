@@ -328,6 +328,7 @@ void BarWindow::LoadSettings()
     prefs_.showTemp = ReadRegDword(L"ShowTemp", 1) != 0;
     prefs_.showNetwork = ReadRegDword(L"ShowNetwork", 1) != 0;
     prefs_.autoStart = IsAutoStartEnabled();
+    prefs_.classicContextMenu = IsClassicContextMenuEnabled();
 
     if (!prefs_.showCpu && !prefs_.showRam && !prefs_.showDisk &&
         !prefs_.showTemp && !prefs_.showNetwork) {
@@ -390,9 +391,65 @@ void BarWindow::SetAutoStartEnabled(bool enable)
     }
 }
 
+bool BarWindow::IsClassicContextMenuEnabled() const
+{
+    constexpr wchar_t kClassicMenuInprocKey[] =
+        L"Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32";
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kClassicMenuInprocKey, 0, KEY_QUERY_VALUE, &key) == ERROR_SUCCESS) {
+        RegCloseKey(key);
+        return true;
+    }
+    return false;
+}
+
+void BarWindow::SetClassicContextMenuEnabled(bool enable)
+{
+    constexpr wchar_t kClassicMenuClsidKey[] =
+        L"Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}";
+    constexpr wchar_t kClassicMenuInprocKey[] =
+        L"Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32";
+
+    LSTATUS status = ERROR_SUCCESS;
+    if (enable) {
+        HKEY key = nullptr;
+        status = RegCreateKeyExW(HKEY_CURRENT_USER, kClassicMenuInprocKey, 0, nullptr, 0,
+                                 KEY_SET_VALUE, nullptr, &key, nullptr);
+        if (status == ERROR_SUCCESS) {
+            status = RegSetValueExW(key, nullptr, 0, REG_SZ,
+                                    reinterpret_cast<const BYTE*>(L""), sizeof(wchar_t));
+            RegCloseKey(key);
+        }
+    } else {
+        status = RegDeleteTreeW(HKEY_CURRENT_USER, kClassicMenuClsidKey);
+        if (status == ERROR_FILE_NOT_FOUND) {
+            status = ERROR_SUCCESS;
+        }
+    }
+
+    if (status != ERROR_SUCCESS) {
+        MessageBoxW(hwnd_, L"Failed to update the Windows context menu setting in the Registry.",
+                    L"MaXXXMonitor", MB_OK | MB_ICONERROR | MB_TOPMOST);
+        return;
+    }
+
+    const int answer = MessageBoxW(
+        hwnd_,
+        L"Windows Explorer needs to be restarted to apply the context menu change.\n\n"
+        L"Restart Windows Explorer now?",
+        L"MaXXXMonitor",
+        MB_YESNO | MB_ICONQUESTION | MB_TOPMOST);
+    if (answer == IDYES) {
+        ShellExecuteW(nullptr, L"open", L"cmd.exe",
+                      L"/c taskkill /f /im explorer.exe >nul 2>&1 & start \"\" explorer.exe",
+                      nullptr, SW_HIDE);
+    }
+}
+
 void BarWindow::ApplyPreferences(const AppPreferences& next)
 {
     const bool autoStartChanged = (next.autoStart != prefs_.autoStart);
+    const bool classicMenuChanged = (next.classicContextMenu != prefs_.classicContextMenu);
     prefs_ = next;
     if (!prefs_.showCpu && !prefs_.showRam && !prefs_.showDisk &&
         !prefs_.showTemp && !prefs_.showNetwork) {
@@ -400,6 +457,9 @@ void BarWindow::ApplyPreferences(const AppPreferences& next)
     }
     if (autoStartChanged) {
         SetAutoStartEnabled(prefs_.autoStart);
+    }
+    if (classicMenuChanged) {
+        SetClassicContextMenuEnabled(prefs_.classicContextMenu);
     }
     SaveSettings();
     Reposition(true);
@@ -1278,6 +1338,7 @@ LRESULT BarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                     return 0;
                 case kMenuPrefsId:
                     prefs_.autoStart = IsAutoStartEnabled();
+                    prefs_.classicContextMenu = IsClassicContextMenuEnabled();
                     prefsWindow_.Show(prefs_, dpi_);
                     return 0;
                 case kMenuToggleCpuId:
