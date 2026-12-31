@@ -124,7 +124,7 @@ SourceFiles0=$stagingDir
 "@
 
 Set-Content -Path $sedPath -Value $sedContent -Encoding ASCII
-$proc = Start-Process -FilePath "iexpress.exe" -ArgumentList "/N", "`"$sedPath`"" -WorkingDirectory $outDir -Wait -PassThru
+$proc = Start-Process -FilePath "iexpress.exe" -ArgumentList "/N", "MaXXXMonitor.sed" -WorkingDirectory $outDir -Wait -PassThru
 if ($proc.ExitCode -ne 0) {
     throw "IExpress failed with exit code $($proc.ExitCode)"
 }
