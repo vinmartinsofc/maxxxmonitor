@@ -31,6 +31,8 @@ private:
     LRESULT WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     bool CreateBarHwnd();
     void AttachToTaskbar(HWND tray);
+    void DetachFromTaskbar();
+    void EnsureBarAlive();
 
     void Reposition(bool forceRender = false);
     void EnsureTopmost();

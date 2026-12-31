@@ -52,7 +52,7 @@ flowchart LR
 - **Taskbar Metrics:** CPU (%), RAM (%), individual connected Disks (`C:`, `D:`, etc. showing free/total GB & TB), CPU Temperature (°C), and Network (↓/↑ in Kb/s or Mb/s) with custom vector icons and dynamic load colors
 - **Per-Drive Technology Detection:** Automatically identifies `NVMe`, `SSD`, `HDD`, and `USB` drives using `IOCTL_STORAGE_QUERY_PROPERTY`
 - **Transparent & Theme-Aware:** Per-pixel alpha rendering via Direct2D/DirectWrite + `UpdateLayeredWindow`, adapting automatically to Windows Light and Dark taskbar themes
-- **Customizable Preferences:** Right-click -> **Preferences...** opens a checkbox dialog to choose exactly which metrics appear on the taskbar, switch between **Dock Left** / **Dock Right**, and toggle **Start with Windows**
+- **Customizable Preferences:** Right-click -> **Preferences...** opens a checkbox dialog to choose exactly which metrics appear on the taskbar, switch between **Dock Left** / **Dock Right**, toggle **Start with Windows**, and enable/disable the **Classic Windows 10 context menu** (restarts Explorer and automatically reattaches the bar)
 - **Process Monitoring:** Hover tooltip (Top 3) and left-click floating panel (Top 5) grouped by executable name
 - **Flicker-Free Z-Order:** `SetWinEventHook` keeps the bar above the taskbar when clicking Start or taskbar icons
 
@@ -87,13 +87,22 @@ To uninstall:
 .\installer\Uninstall-MaXXXMonitor.ps1
 ```
 
-### Option 2: Portable ZIP via CPack
+### Option 2: Standalone `.exe` Installer (IExpress, No Third-Party Tools)
+After building `Release`, run:
+
+```powershell
+.\installer\Build-InstallerExe.ps1
+```
+
+This creates `build\installer\MaXXXMonitor-Setup-0.6.2.exe`.
+
+### Option 3: Portable ZIP via CPack
 ```powershell
 cpack --config build\CPackConfig.cmake -C Release
 ```
 
-### Option 3: Inno Setup Wizard (`.exe` Installer)
-If you have [Inno Setup](https://jrsoftware.org/isinfo.php) installed, compile `installer\MaXXXMonitor.iss` after building `Release` to produce `build\installer\MaXXXMonitor-Setup-0.5.0.exe`.
+### Option 4: Inno Setup Wizard (`.exe` Installer)
+If you have [Inno Setup](https://jrsoftware.org/isinfo.php) installed, compile `installer\MaXXXMonitor.iss` after building `Release` to produce `build\installer\MaXXXMonitor-Setup-0.6.2.exe`.
 
 ## Build from Source
 

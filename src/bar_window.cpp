@@ -26,6 +26,8 @@ constexpr UINT_PTR kZOrderTimerId = 3;
 constexpr UINT kZOrderIntervalMs = 100;
 constexpr UINT_PTR kRecreateTimerId = 4;
 constexpr UINT kRecreateIntervalMs = 500;
+constexpr UINT_PTR kWatchdogTimerId = 5;
+constexpr UINT kWatchdogIntervalMs = 2000;
 
 BarWindow* g_barInstanceForHook = nullptr;
 
@@ -440,6 +442,10 @@ void BarWindow::SetClassicContextMenuEnabled(bool enable)
         L"MaXXXMonitor",
         MB_YESNO | MB_ICONQUESTION | MB_TOPMOST);
     if (answer == IDYES) {
+        DetachFromTaskbar();
+        if (watcherHwnd_ != nullptr) {
+            SetTimer(watcherHwnd_, kRecreateTimerId, kRecreateIntervalMs, nullptr);
+        }
         ShellExecuteW(nullptr, L"open", L"cmd.exe",
                       L"/c taskkill /f /im explorer.exe >nul 2>&1 & start \"\" explorer.exe",
                       nullptr, SW_HIDE);
@@ -534,17 +540,15 @@ LRESULT CALLBACK BarWindow::WatcherWndProcStatic(HWND hwnd, UINT msg, WPARAM wPa
     }
 
     if (self != nullptr && !self->exiting_) {
-        if ((g_taskbarCreatedMsg != 0 && msg == g_taskbarCreatedMsg) ||
-            (msg == WM_TIMER && wParam == kRecreateTimerId)) {
-            if (self->hwnd_ == nullptr) {
-                TaskbarInfo info;
-                if (GetTaskbarInfo(info) && info.hwnd != nullptr && self->CreateBarHwnd()) {
-                    KillTimer(hwnd, kRecreateTimerId);
-                    self->Show();
-                }
-            } else {
+        if (g_taskbarCreatedMsg != 0 && msg == g_taskbarCreatedMsg) {
+            self->EnsureBarAlive();
+            if (self->hwnd_ != nullptr && IsWindow(self->hwnd_)) {
                 self->Reposition(true);
             }
+            return 0;
+        }
+        if (msg == WM_TIMER && (wParam == kRecreateTimerId || wParam == kWatchdogTimerId)) {
+            self->EnsureBarAlive();
             return 0;
         }
     }
@@ -569,6 +573,59 @@ void BarWindow::AttachToTaskbar(HWND tray)
     if (SetParent(hwnd_, tray) == nullptr) {
         SetWindowLongPtrW(hwnd_, GWL_STYLE, prevStyle);
         SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, prevExStyle);
+    }
+}
+
+void BarWindow::DetachFromTaskbar()
+{
+    if (hwnd_ == nullptr || !IsWindow(hwnd_)) {
+        return;
+    }
+    if (GetParent(hwnd_) != nullptr) {
+        SetParent(hwnd_, nullptr);
+    }
+    const LONG_PTR style = GetWindowLongPtrW(hwnd_, GWL_STYLE);
+    SetWindowLongPtrW(hwnd_, GWL_STYLE,
+                      (style & ~static_cast<LONG_PTR>(WS_CHILD | WS_CLIPSIBLINGS)) | WS_POPUP);
+    const LONG_PTR exStyle = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+    SetWindowLongPtrW(hwnd_, GWL_EXSTYLE,
+                      exStyle | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED);
+    ShowWindow(hwnd_, SW_HIDE);
+}
+
+void BarWindow::EnsureBarAlive()
+{
+    if (exiting_) {
+        return;
+    }
+
+    TaskbarInfo info;
+    if (!GetTaskbarInfo(info) || info.hwnd == nullptr) {
+        return;
+    }
+
+    if (hwnd_ == nullptr || !IsWindow(hwnd_)) {
+        ReleaseBitmap();
+        renderTarget_.Reset();
+        tooltipHwnd_ = nullptr;
+        hwnd_ = nullptr;
+        if (CreateBarHwnd()) {
+            if (watcherHwnd_ != nullptr) {
+                KillTimer(watcherHwnd_, kRecreateTimerId);
+            }
+            Show();
+        }
+        return;
+    }
+
+    const HWND parent = GetParent(hwnd_);
+    if (parent != info.hwnd || !IsWindowVisible(hwnd_)) {
+        Reposition(true);
+        ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+        EnsureTopmost();
+        if (watcherHwnd_ != nullptr) {
+            KillTimer(watcherHwnd_, kRecreateTimerId);
+        }
     }
 }
 
@@ -610,6 +667,13 @@ bool BarWindow::Create(HINSTANCE instance)
     watcherHwnd_ = CreateWindowExW(
         0, kWatcherClassName, L"", WS_POPUP,
         0, 0, 0, 0, nullptr, nullptr, instance, this);
+    if (watcherHwnd_ != nullptr) {
+        // Allow TaskbarCreated broadcasts from unelevated Explorer when running elevated.
+        if (g_taskbarCreatedMsg != 0) {
+            ChangeWindowMessageFilterEx(watcherHwnd_, g_taskbarCreatedMsg, MSGFLT_ALLOW, nullptr);
+        }
+        SetTimer(watcherHwnd_, kWatchdogTimerId, kWatchdogIntervalMs, nullptr);
+    }
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);

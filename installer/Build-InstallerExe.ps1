@@ -1,11 +1,17 @@
-# Packages build\Release\MaXXXMonitor.exe and Install-MaXXXMonitor.ps1 into a standalone
-# self-extracting setup executable (build\installer\MaXXXMonitor-Setup-0.6.1.exe) using
+# Packages build\Release\MaXXXMonitor.exe (or build\MaXXXMonitor.exe) into a standalone
+# self-extracting setup executable (build\installer\MaXXXMonitor-Setup-0.6.2.exe) using
 # Windows' built-in IExpress tool (no third-party tools required).
 $ErrorActionPreference = "Stop"
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $scriptDir
 $releaseExe = Join-Path $repoRoot "build\Release\MaXXXMonitor.exe"
+if (-not (Test-Path $releaseExe)) {
+    $fallbackExe = Join-Path $repoRoot "build\MaXXXMonitor.exe"
+    if (Test-Path $fallbackExe) {
+        $releaseExe = $fallbackExe
+    }
+}
 $installPs1 = Join-Path $scriptDir "Install-MaXXXMonitor.ps1"
 
 if (-not (Test-Path $releaseExe)) {
@@ -25,7 +31,7 @@ New-Item -ItemType Directory -Path (Join-Path $stagingDir "installer") -Force | 
 Copy-Item $releaseExe (Join-Path $stagingDir "build\Release\MaXXXMonitor.exe") -Force
 Copy-Item $installPs1 (Join-Path $stagingDir "installer\Install-MaXXXMonitor.ps1") -Force
 
-$setupExe = Join-Path $outDir "MaXXXMonitor-Setup-0.6.1.exe"
+$setupExe = Join-Path $outDir "MaXXXMonitor-Setup-0.6.2.exe"
 $sedPath = Join-Path $outDir "MaXXXMonitor.sed"
 
 $sedContent = @"
@@ -41,11 +47,11 @@ InsideCompressed=0
 CAB_FixedSize=0
 CAB_ResvCodeSigning=0
 RebootMode=N
-InstallPrompt=Install MaXXXMonitor v0.6.1 for the current user?
+InstallPrompt=Install MaXXXMonitor v0.6.2 for the current user?
 DisplayLicense=
-FinishMessage=MaXXXMonitor v0.6.1 has been installed and launched.
+FinishMessage=MaXXXMonitor v0.6.2 has been installed and launched.
 TargetName=$setupExe
-FriendlyName=MaXXXMonitor v0.6.1 Setup
+FriendlyName=MaXXXMonitor v0.6.2 Setup
 AppLaunched=powershell.exe -ExecutionPolicy Bypass -File installer\Install-MaXXXMonitor.ps1
 PostInstallCmd=<None>
 AdminQuietInstCmd=
@@ -97,11 +103,11 @@ InsideCompressed=0
 CAB_FixedSize=0
 CAB_ResvCodeSigning=0
 RebootMode=N
-InstallPrompt=Install MaXXXMonitor v0.6.1 for the current user?
+InstallPrompt=Install MaXXXMonitor v0.6.2 for the current user?
 DisplayLicense=
-FinishMessage=MaXXXMonitor v0.6.1 has been installed and launched.
+FinishMessage=MaXXXMonitor v0.6.2 has been installed and launched.
 TargetName=$setupExe
-FriendlyName=MaXXXMonitor v0.6.1 Setup
+FriendlyName=MaXXXMonitor v0.6.2 Setup
 AppLaunched=cmd.exe /c install.cmd
 PostInstallCmd=<None>
 AdminQuietInstCmd=
